@@ -103,6 +103,9 @@ async function yahooGet(pathAndQuery, ttlMs) {
       if (!r.ok || !data) {
         const msg = data?.chart?.error?.description || data?.finance?.error?.description;
         lastErr = new Error(msg || `Yahoo HTTP ${r.status}`);
+        if (r.status === 429) throw Object.assign(new Error('Yahoo rate limit'), {
+          status: 429, retryAfter: Number(r.headers.get('retry-after')) || 60,
+        });
         lastErr.status = r.status === 404 ? 404 : 502;
         if (r.status === 404) break;
         continue;
@@ -111,6 +114,7 @@ async function yahooGet(pathAndQuery, ttlMs) {
       cache.set(pathAndQuery, { t: Date.now(), data });
       return data;
     } catch (e) {
+      if (e.status === 429) throw e;
       lastErr = e;
     }
   }
@@ -1357,7 +1361,10 @@ async function serveFile(filePath, res) {
   try {
     const s = await stat(filePath);
     if (!s.isFile()) throw new Error('not a file');
-    const body = await readFile(filePath);
+    let body = await readFile(filePath);
+    if (profile && filePath === path.join(PUBLIC_DIR, 'index.html')) {
+      body = body.toString('utf8').replace('src="js/app.js"', 'src="js/profile-client.js"');
+    }
     res.writeHead(200, {
       'Content-Type': MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream',
       'Cache-Control': 'no-cache',
@@ -1385,9 +1392,21 @@ async function handleRequest(req, res) {
   }
 }
 
+let profile;
 async function routeRequest(req, res) {
   let url;
   try { url = new URL(req.url, `http://${req.headers.host || 'localhost'}`); } catch { return sendJson(res, 400, { error: 'Bad request' }); }
+  if (url.pathname === '/api/profile' && process.env.WICKLINE_PROFILE_DB) {
+    if (!trustedRequest(req)) return sendPrivate(res, 403, { error: 'Forbidden' });
+    if (req.method === 'GET') return sendPrivate(res, 200, profile.snapshot());
+    if (req.method !== 'POST') return sendPrivate(res, 405, { error: 'Expected POST' });
+    try {
+      profile.apply(await readJson(req, 16 * 1024 * 1024));
+      return sendPrivate(res, 200, { saved: true });
+    } catch (err) {
+      return sendPrivate(res, err.status || 500, { error: err.status ? err.message : 'Profile save failed' });
+    }
+  }
   const historyPost = req.method === 'POST' && url.pathname.startsWith('/api/history/');
   if (req.method !== 'GET' && !historyPost) { res.writeHead(405); return res.end(); }
   if (url.pathname.startsWith('/api/')) return handleApi(url, req, res);
@@ -1415,6 +1434,10 @@ export function startServer({ port = PORT, host = HOST, dataDir = null } = {}) {
 
 // `npm start` / `node server.mjs`
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  if (process.env.WICKLINE_PROFILE_DB) {
+    const { openProfile } = await import('./lib/profile.mjs');
+    profile = openProfile(process.env.WICKLINE_PROFILE_DB);
+  }
   const proxy = envProxy();
   if (proxy.error) console.warn(`Ignoring the proxy "${proxy.text}": ${proxy.error}`);
   if (proxy.url) {
@@ -1422,5 +1445,20 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     console.log(`Connecting through the proxy ${proxy.url.replace(/\/\/[^@/]*@/, '//')}`);
   }
   const { port } = await startServer({ dataDir: process.env.WICKLINE_DATA_DIR || path.join(os.homedir(), '.wickline') });
+  if (profile) {
+    const { priceSource, telegramSender, createWorker, runLoop } = await import('./lib/alert-worker.mjs');
+    const tokenFile = process.env.TELEGRAM_BOT_TOKEN_FILE;
+    let token;
+    if (tokenFile) {
+      try { token = readFileSync(tokenFile, 'utf8').trim(); }
+      catch (err) { if (err.code !== 'ENOENT') throw err; }
+    }
+    const chat = process.env.TELEGRAM_CHAT_ID;
+    const send = token && chat ? telegramSender(token, chat) : null;
+    if (!send) console.warn('Telegram is unconfigured. Triggered messages will queue until credentials are supplied.');
+    const worker = createWorker(profile.alerts, priceSource({ yahooGet, capSeries: id => cryptocap.series(id) }), send);
+    runLoop(() => worker.poll(), 60000);
+    runLoop(() => worker.deliver(), 5000);
+  }
   console.log(`Wickline running at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${port}`);
 }

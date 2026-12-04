@@ -1304,9 +1304,12 @@ const watchlistList = new QuoteList($('#wl-rows'), {
   useCredits: true,
 });
 
-function setWatchlist(list) {
+function setWatchlist(list, persist = true) {
   watchSymbols = cleanList(list) || [];
-  store.set('watchlist', watchSymbols);
+  if (persist) {
+    globalThis.wicklineSaveProfile?.('wickline.watchlist', JSON.stringify(watchSymbols));
+    store.set('watchlist', watchSymbols);
+  }
   watchlistList.setItems(watchSymbols.map((e) => (isSection(e)
     ? { section: sectionName(e), collapsed: collapsedSections.has(sectionName(e)) }
     : { full: e })));
@@ -1671,6 +1674,9 @@ window.addEventListener('hashchange', () => {
 
 const ws = loadWorkspace();
 renderToolbar();
+window.addEventListener('storage', event => {
+  if (event.key === 'wickline.watchlist' && event.newValue) setWatchlist(JSON.parse(event.newValue), false);
+});
 setWatchlist(watchSymbols);
 renderAlerts();
 applyLayout(ws.layout);

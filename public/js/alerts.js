@@ -24,10 +24,16 @@ export class AlertManager {
     this.onChange = onChange;
     this.evaluate = evaluate;
     this.last = new Map();
-    this.stream = evaluate ? new QuoteStream((full, q) => this.check(full, q.price)) : null;
+    this.stream = evaluate && !globalThis.wicklineSaveProfile ? new QuoteStream((full, q) => this.check(full, q.price)) : null;
     window.addEventListener('storage', (e) => {
       if (e.key !== 'wickline.alerts') return;
+      const previous = this.items;
       this.items = store.get('alerts', []);
+      if (evaluate && globalThis.wicklineSaveProfile) {
+        for (const a of this.items) {
+          if (!a.active && previous.some(p => p.id === a.id && p.active)) this.onTrigger?.(a);
+        }
+      }
       this.sync();
     });
     this.sync();
@@ -65,6 +71,7 @@ export class AlertManager {
   clearTriggered() { this.items = this.items.filter((a) => a.active); this.save(); }
 
   save() {
+    globalThis.wicklineSaveProfile?.('wickline.alerts', JSON.stringify(this.items));
     store.set('alerts', this.items);
     this.sync();
   }

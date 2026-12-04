@@ -10,7 +10,7 @@ In upstream release 0.1.22, AlertManager in public/js/alerts.js stores rules in 
 
 ## Proposed deployment and configuration
 
-Run one evaluator and one delivery loop in the Wickline Node service under Docker Compose. Mount a persistent SQLite database in the deployment's named volume. The existing local Compose and shared-profile work is a deployment dependency and will need to be integrated when implementing this spec.
+Run one evaluator and one delivery loop in the Wickline Node service under Docker Compose. Mount a persistent SQLite database in the deployment's named volume. The Compose service also uses this volume for the shared watchlist and chart drawings.
 
 Use a 60-second polling interval and a single Telegram destination for this personal deployment. Read the bot token from a server-side secret and the chat ID from deployment configuration. Keep the token out of browser responses, Git, and logs. The user starts a chat with their bot before testing delivery. The service sends outbound HTTPS requests to Telegram's sendMessage endpoint.
 
@@ -31,4 +31,8 @@ Use a 60-second polling interval and a single Telegram destination for this pers
 4. Restart the container after recording a trigger but before delivery. Verify the rule remains triggered and its queued message survives. Simulate rate limiting and a permanent Telegram error.
 5. Reopen both clients, repeat browser import, and confirm existing rules retain their state without duplication. With the user's authorization, send a clearly labeled test message to their configured chat.
 
-Implementation begins after review of this specification.
+## Running the implementation
+
+From this branch, put the bot token in a file named `secrets/telegram-token` and put `TELEGRAM_CHAT_ID=<your chat ID>` in the repository's `.env` file. The container's node user needs read access to the token. Start a conversation with the bot on Telegram. Run `docker compose up -d --build` from the repository root and open port 5173. The deployment uses the Compose project name `wickline` and volume `wickline_wickline-data` so switching from the earlier local Compose configuration reuses the database. Only run one evaluator against that volume.
+
+Create a chart alert on either device, then close the tab. The server polls every 60 seconds. When a rule fires, it queues a plain-text Telegram message in the same transaction. If credentials are missing, events wait in SQLite until credentials are supplied and the service restarts. Permanent Telegram errors appear in `docker compose logs wickline` with their queue event ID. After correcting credentials or chat permissions, an operator can clear the affected row's failure field in telegram_queue to retry it. A lost Telegram acknowledgement can cause a duplicate on retry.

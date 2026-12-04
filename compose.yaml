@@ -1,0 +1,19 @@
+name: wickline
+services:
+  wickline:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "5173:5173"
+    environment:
+      HOST: 0.0.0.0
+      PORT: "5173"
+      WICKLINE_DATA_DIR: /data
+      WICKLINE_PROFILE_DB: /data/profile.sqlite
+      TELEGRAM_CHAT_ID: "${TELEGRAM_CHAT_ID:-}"
+      TELEGRAM_BOT_TOKEN_FILE: /run/wickline-secrets/telegram-token
+    volumes:
+      - ./secrets:/run/wickline-secrets:ro
+      - wickline-data:/data
+volumes:
+  wickline-data:
