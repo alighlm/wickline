@@ -6,7 +6,7 @@
 // set WICKLINE_PROXY (or HTTPS_PROXY / ALL_PROXY), which uses the undici package (npm install).
 
 import http from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, stat } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -483,6 +483,22 @@ function readJson(req, limit = 16384) {
     req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch { reject(Object.assign(new Error('Bad JSON'), { status: 400 })); } });
     req.on('error', reject);
   });
+}
+
+async function handlePreferences(req, res, preferences) {
+  if (!trustedRequest(req)) return sendPrivate(res, 403, { error: 'Forbidden' });
+  try {
+    if (req.method === 'POST') {
+      preferences.apply(await readJson(req, 4 * 1024 * 1024));
+    } else if (req.method === 'GET') {
+      const snapshot = preferences.snapshot(req.headers['x-wickline-version']);
+      if (snapshot) return sendPrivate(res, 200, snapshot);
+    } else return sendPrivate(res, 405, { error: 'Expected GET or POST' });
+    res.writeHead(204, { 'Cache-Control': 'no-store' });
+    res.end();
+  } catch (error) {
+    sendPrivate(res, error.status || 500, { error: error.status ? error.message : 'Preference sync failed' });
+  }
 }
 
 /** Like sendJson, without the open CORS header: only Wickline's own page reads these. */
@@ -1403,11 +1419,26 @@ async function routeRequest(req, res) {
  * Starts the server (also used by the desktop app). Resolves with the port it listens on.
  * dataDir: where downloaded history is kept (none: no downloaded history).
  */
-export function startServer({ port = PORT, host = HOST, dataDir = null } = {}) {
+export async function startServer({ port = PORT, host = HOST, dataDir = null } = {}) {
   if (dataDir && !cryptocap.file) cryptocap = new CryptocapStore({ dir: dataDir });
   if (dataDir && !history) history = new History({ dir: dataDir, sources: { yahoo: { first: async () => null, month: null } } });
+  let preferences;
+  if (dataDir) {
+    try {
+      const { openPreferences } = await import('./lib/shared-preferences.mjs');
+      await mkdir(dataDir, { recursive: true });
+      preferences = openPreferences(path.join(dataDir, 'preferences.sqlite'));
+    } catch (error) {
+      if (error.code !== 'ERR_UNKNOWN_BUILTIN_MODULE') throw error;
+      console.warn('Shared preferences require a Node runtime with node:sqlite.');
+    }
+  }
   return new Promise((resolve, reject) => {
-    const server = http.createServer(handleRequest);
+    const server = http.createServer((req, res) => {
+      if (preferences && req.url === '/api/preferences') return handlePreferences(req, res, preferences);
+      return handleRequest(req, res);
+    });
+    server.once('close', () => preferences?.close());
     server.once('error', reject);
     server.listen(port, host, () => resolve({ server, port: server.address().port }));
   });

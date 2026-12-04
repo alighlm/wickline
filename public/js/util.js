@@ -1,4 +1,5 @@
 import { locale } from './i18n.js';
+import { preferenceKeys } from './shared-preferences.js';
 
 export const store = {
   get(key, fallback) {
@@ -10,6 +11,9 @@ export const store = {
     }
   },
   set(key, value) {
+    if (this.preferenceChanged && preferenceKeys.includes(key)) {
+      this.preferenceChanged(key, this.get(key, null), value);
+    }
     try { localStorage.setItem(`wickline.${key}`, JSON.stringify(value)); } catch { /* ignore */ }
   },
 };
