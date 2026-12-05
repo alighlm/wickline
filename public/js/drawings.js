@@ -101,7 +101,8 @@ const store = {
     try { return JSON.parse(localStorage.getItem(`wickline.drawings.${key}`)) || []; } catch { return []; }
   },
   save(key, json) {
-    try { localStorage.setItem(`wickline.drawings.${key}`, json); } catch { /* ignore */ }
+    try { globalThis.wicklineSaveProfile?.(`wickline.drawings.${key}`, json);
+      localStorage.setItem(`wickline.drawings.${key}`, json); } catch { /* ignore */ }
     try { window.dispatchEvent(new CustomEvent(CHANGED_EVENT, { detail: { key } })); } catch { /* no window */ }
   },
 };

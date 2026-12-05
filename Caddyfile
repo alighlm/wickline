@@ -1,0 +1,11 @@
+{
+	auto_https disable_redirects
+}
+
+https://localhost, https://{$WICKLINE_LAN_IP} {
+	tls internal
+	header >Cache-Control "no-store"
+	reverse_proxy wickline:5173 {
+		header_up -Authorization
+	}
+}

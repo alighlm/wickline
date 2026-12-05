@@ -1,0 +1,34 @@
+name: wickline
+services:
+  wickline:
+    build: .
+    restart: unless-stopped
+    environment:
+      WICKLINE_PASSWORD_HASH: "${WICKLINE_PASSWORD_HASH:?Set a Caddy bcrypt password hash in .env}"
+      WICKLINE_REQUIRE_LOGIN: "1"
+      HOST: 0.0.0.0
+      PORT: "5173"
+      WICKLINE_DATA_DIR: /data
+      WICKLINE_PROFILE_DB: /data/profile.sqlite
+      TELEGRAM_CHAT_ID: "${TELEGRAM_CHAT_ID:-}"
+      TELEGRAM_BOT_TOKEN_FILE: /run/wickline-secrets/telegram-token
+    volumes:
+      - ./secrets:/run/wickline-secrets:ro
+      - wickline-data:/data
+  gateway:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - wickline
+    ports:
+      - "443:443"
+    environment:
+      WICKLINE_LAN_IP: "${WICKLINE_LAN_IP:?Set the Mac LAN IPv4 address in .env}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+volumes:
+  caddy-data:
+  caddy-config:
+  wickline-data:
