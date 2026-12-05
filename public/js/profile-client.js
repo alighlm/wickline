@@ -30,6 +30,7 @@ async function request(edit) {
     headers: { 'X-Wickline': '1', 'Content-Type': 'application/json' },
     body: edit ? JSON.stringify(edit) : undefined,
   });
+  if (response.status === 401) location.replace('/account/login');
   if (!response.ok) throw new Error('Profile request failed: ' + response.status);
   return response.json();
 }

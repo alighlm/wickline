@@ -1365,6 +1365,9 @@ async function serveFile(filePath, res) {
     if (profile && filePath === path.join(PUBLIC_DIR, 'index.html')) {
       body = body.toString('utf8').replace('src="js/app.js"', 'src="js/profile-client.js"');
     }
+    if (ownerLogin && filePath === path.join(PUBLIC_DIR, 'index.html')) {
+      body = body.toString('utf8').replace('<!-- owner-account -->', '<a href="/account/sessions">Signed-in browsers and sign out</a>');
+    }
     res.writeHead(200, {
       'Content-Type': MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream',
       'Cache-Control': 'no-cache',
@@ -1392,7 +1395,7 @@ async function handleRequest(req, res) {
   }
 }
 
-let profile;
+let profile, ownerLogin;
 async function routeRequest(req, res) {
   let url;
   try { url = new URL(req.url, `http://${req.headers.host || 'localhost'}`); } catch { return sendJson(res, 400, { error: 'Bad request' }); }
@@ -1426,7 +1429,7 @@ export function startServer({ port = PORT, host = HOST, dataDir = null } = {}) {
   if (dataDir && !cryptocap.file) cryptocap = new CryptocapStore({ dir: dataDir });
   if (dataDir && !history) history = new History({ dir: dataDir, sources: { yahoo: { first: async () => null, month: null } } });
   return new Promise((resolve, reject) => {
-    const server = http.createServer(handleRequest);
+    const server = http.createServer(ownerLogin ? ownerLogin.protect(handleRequest) : handleRequest);
     server.once('error', reject);
     server.listen(port, host, () => resolve({ server, port: server.address().port }));
   });
@@ -1434,6 +1437,10 @@ export function startServer({ port = PORT, host = HOST, dataDir = null } = {}) {
 
 // `npm start` / `node server.mjs`
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  if (process.env.WICKLINE_REQUIRE_LOGIN === '1') {
+    const { openOwnerLogin } = await import('./lib/owner-login.mjs');
+    ownerLogin = openOwnerLogin(path.join(process.env.WICKLINE_DATA_DIR, 'sessions.sqlite'), process.env.WICKLINE_PASSWORD_HASH);
+  }
   if (process.env.WICKLINE_PROFILE_DB) {
     const { openProfile } = await import('./lib/profile.mjs');
     profile = openProfile(process.env.WICKLINE_PROFILE_DB);
