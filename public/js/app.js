@@ -2,18 +2,19 @@
 // (watchlist, markets, alerts), search, indicators dialog, script editor, pop-out windows
 // and keyboard shortcuts. Each chart is a ChartView.
 
+import { preferenceSync, preferenceRequest } from './preference-sync.js';
 import { parseSymbol, displayTicker, SOURCES, loadUniverse, extendedHours } from './datafeed.js';
 import { tfById, tfIdOf } from './timeframes.js';
 import { TimeframeBar, IntervalBox } from './timeframe-ui.js';
 import { INDICATORS, CATEGORIES, categoryLabel } from './indicators.js';
 import {
-  ChartView, normalizeChartState, cloneChartState, closeSettings, settingsOpen, CHART_TYPES, templates,
+  ChartView, refreshDrawingTemplates, normalizeChartState, cloneChartState, closeSettings, settingsOpen, CHART_TYPES, templates,
 } from './chart-view.js';
 import { indicatorTemplateOf, indicatorsFromTemplate, layoutSnapshot } from './templates.js';
 import { savedListHtml, bindSavedList } from './saved-list.js';
 import { askConfirm } from './confirm-dialog.js';
 import {
-  PRESETS, FIELDS, palette, presetId, isCustomized, currentMode, applyAppearance, onAppearanceChange,
+  PRESETS, FIELDS, palette, presetId, isCustomized, currentMode, applyAppearance, reloadAppearance, onAppearanceChange,
   setPreset, setColor, resetColors,
 } from './theme.js';
 import { TOOLS, MAGNET_MODES } from './drawings.js';
@@ -1735,3 +1736,25 @@ $('#set-updates').addEventListener('change', (e) => {
   if (!e.target.checked) { window.wicklineDesktop?.cancelUpdate?.()?.catch?.(() => {}); selfRel = null; } // opted out: stop a download and the install at quit
   updateCheck();
 });
+
+function refreshPreferences(keys) {
+  if (keys.includes('theme') || keys.includes('appearance')) {
+    document.documentElement.dataset.theme = store.get('theme', 'dark');
+    reloadAppearance();
+    applyAppearance();
+    if (!appearModal.hidden) renderAppearance();
+  }
+  if (keys.includes('drawingTemplates') || keys.includes('drawingDefaults')) refreshDrawingTemplates();
+}
+window.addEventListener('storage', event => {
+  if (event.key?.startsWith('wickline.')) refreshPreferences([event.key.slice('wickline.'.length)]);
+});
+if (/^https?:$/.test(location.protocol)) {
+  const sync = preferenceSync({ storage: localStorage, request: preferenceRequest, apply: refreshPreferences,
+    warn: error => console.warn('Shared preferences will retry.', error.message) });
+  store.preferenceChanged = sync.record;
+  void sync.sync();
+  window.addEventListener('focus', sync.sync);
+  window.addEventListener('online', sync.sync);
+  setInterval(() => { if (!document.hidden) void sync.sync(); }, 3000);
+}

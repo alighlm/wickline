@@ -106,6 +106,7 @@ function load() {
     custom: { dark: { ...s?.custom?.dark }, light: { ...s?.custom?.light } },
   };
 }
+export function reloadAppearance() { state = load(); }
 const save = () => store.set('appearance', state);
 
 export const currentMode = () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
