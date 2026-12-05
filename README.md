@@ -239,6 +239,62 @@ To try that mode locally, serve `public/` with any static server:
 npx serve public
 ```
 
+## Telegram price alerts with Docker Compose
+
+Wickline can send a Telegram message when it observes a price crossing on a stock or crypto pair. You can close the browser after setting an alert. Keep the host awake and Docker running so Wickline can check prices every minute.
+
+### 1. Create a bot and start a private chat
+
+In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot`, and follow the prompts. Copy the token BotFather gives you. Open a private chat with **your new bot**, tap **Start**, and send the exact message `Wickline setup`. [Telegram’s bot setup guide](https://core.telegram.org/bots/tutorial)
+
+### 2. Save the token on the Docker host
+
+Run the remaining commands from the repository root containing the current `compose.yaml`. If your older installation uses a separate Compose file with `build: ./app`, use a fresh checkout of this fork’s `main` for deployment. Keep the checkout in a directory only your account can access.
+
+On macOS, copy just the token to the clipboard and run:
+
+```sh
+mkdir -p secrets
+pbpaste > secrets/telegram-token
+chmod 755 secrets
+chmod 444 secrets/telegram-token
+```
+
+On other hosts, save the token as a single line in the same file and give the container’s `node` user read access. Compose mounts the directory read-only. Both `secrets/` and `.env` are excluded from Git.
+
+### 3. Find the chat ID and configure Compose
+
+With Node.js 22 or newer on the host, run this command. It reads the token from the file and prints the chat ID associated with your setup message.
+
+```sh
+node --input-type=module <<'JS'
+import { readFileSync } from 'node:fs';
+
+const token = readFileSync('secrets/telegram-token', 'utf8').trim();
+const response = await fetch(`https://api.telegram.org/bot${token}/getUpdates`);
+const result = await response.json();
+if (!result.ok) throw new Error(result.description);
+
+const message = result.result.map(update => update.message).reverse()
+  .find(msg => msg?.chat.type === 'private' && msg.text === 'Wickline setup');
+console.log(message ? `TELEGRAM_CHAT_ID=${message.chat.id}`
+  : 'Send “Wickline setup” to your bot in a private chat, then run this again.');
+JS
+```
+
+Add the printed `TELEGRAM_CHAT_ID=...` line to the `.env` file beside `compose.yaml`, preserving your other settings. For a first deployment, follow the [personal profile setup](docs/personal-profile.md) to set `WICKLINE_LAN_IP` and `WICKLINE_PASSWORD_HASH` and trust the HTTPS certificate.
+
+### 4. Start Wickline and verify delivery
+
+```sh
+docker compose up -d --build
+docker compose logs --tail=30 wickline
+```
+
+If the logs say **Telegram is unconfigured**, confirm that `.env` contains the chat ID and that `secrets/telegram-token` is readable inside the container. Re-run `docker compose up -d --force-recreate wickline` after correcting credentials so the service reads them on startup.
+
+Open `https://localhost` on the host, sign in, choose a symbol, and press **Alt+A** to create a price alert. Set the direction and target, and add a recognizable note. The first valid quote establishes a baseline. When a later check observes the crossing, verify that your bot sends the symbol, price, time, and note to your private chat. A price that crosses and returns between one-minute checks can be missed. After firing, the alert stays inactive until you rearm it.
+
 ## Data sources
 
 **The desktop app and `npm start` need no API key.** They come with a small built-in server (`server.mjs`, Node.js 22+, no dependencies unless it goes through a [proxy](#using-a-proxy)). It reads Yahoo Finance and Nasdaq for stocks, and the exchanges' public feeds for crypto.
@@ -546,7 +602,7 @@ Charts are rendered with [TradingView Lightweight Charts™](https://www.trading
   - Crypto trades 24/7; forex around the clock on weekdays.
   - Stocks: intraday candles include pre-market and after-hours trades (turn off with **Ext**). Overnight trades, and extended-hours trades on daily and longer charts, show as a separate price line.
 - **News** comes from the outlets' public RSS feeds. Wickline shows each headline and links to the article on the outlet's site. The economic and earnings calendars come from Yahoo (unofficial, like its prices), and Fed meeting dates from the Federal Reserve's website. Yahoo's free data has no forecasts for most releases (none outside the US), so that column usually stays empty. Earnings outside the US show EPS in the company's own currency and market caps converted to dollars. A few countries' releases have no fixed day yet; those show as "TBC".
-- **Alerts** are checked while Wickline is open (the app or a browser tab). Nothing runs in the cloud.
+- **Alerts** are checked while Wickline is open in standalone mode. In the [Docker Compose deployment](#telegram-price-alerts-with-docker-compose), the server continues checking when all browser tabs are closed.
 - **Paper trading** fills orders while Wickline is open, at the prices it receives. When the price moves past a level between two live trades, a limit order (or take profit) fills at its own price and a stop (or stop loss) fills at the next trade, like a real stop would with slippage. In a replay it walks each candle open → low → high → close for a rising candle (open → high → low → close for a falling one), and fills a gap at the open. P&L is in each market's own currency and isn't converted.
 - **Shared appearance and drawing templates:** Browsers connected to the same local server share light/dark mode, the selected preset, custom colors in both modes, named drawing templates, and per-tool drawing defaults. Open the browser with your preferred theme first after upgrading. Other browsers contribute their existing templates and pick up changes while open. The server stores these preferences in `preferences.sqlite` in its data directory (Node with `node:sqlite` support). Static hosting keeps browser-local preferences.
 - **Storage:** settings, watchlist, drawings, scripts and alerts stay on your computer. They're kept in the desktop app's profile, or in the browser's `localStorage` for the website.
