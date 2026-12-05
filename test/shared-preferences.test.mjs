@@ -7,6 +7,8 @@ import { openPreferences } from '../lib/shared-preferences.mjs';
 import { preferenceSync } from '../public/js/preference-sync.js';
 import { createTemplates } from '../public/js/templates.js';
 
+import { store } from '../public/js/util.js';
+
 class Storage {
   getItem(key) { return this[key] ?? null; }
   setItem(key, value) { this[key] = String(value); }
@@ -101,6 +103,27 @@ try {
   // A closes. B now gets 204; no future poll from A should be needed to restore the cache.
   await fresh.sync();
   assert.equal(fresh.get('theme'), 'light');
+  // A browser at quota may still have room to replace an existing value.
+  class FullStorage extends Storage {
+    setItem(key, value) {
+      if (key.startsWith('wickline.preferences.pending.')) throw new DOMException('Storage full', 'QuotaExceededError');
+      super.setItem(key, value);
+    }
+  }
+  const full = new FullStorage();
+  full.setItem('wickline.preferences.instance', 'already-enabled');
+  full.setItem('wickline.theme', '"light"');
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: full });
+  try {
+    store.preferenceChanged = preferenceSync({ storage: full }).record;
+    store.set('theme', 'dark');
+    assert.equal(store.get('theme'), 'dark');
+  } finally {
+    delete store.preferenceChanged;
+    if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor);
+    else delete globalThis.localStorage;
+  }
   console.log('Shared preferences passed migration, independent edits, retries, deletion and SQLite restart checks.');
 } finally {
   db.close();

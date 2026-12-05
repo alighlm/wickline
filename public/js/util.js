@@ -12,7 +12,8 @@ export const store = {
   },
   set(key, value) {
     if (this.preferenceChanged && preferenceKeys.includes(key)) {
-      this.preferenceChanged(key, this.get(key, null), value);
+      try { this.preferenceChanged(key, this.get(key, null), value); }
+      catch { console.warn('Could not queue preference for sync:', key); }
     }
     try { localStorage.setItem(`wickline.${key}`, JSON.stringify(value)); } catch { /* ignore */ }
   },
