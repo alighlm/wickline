@@ -1,3 +1,4 @@
+import { newId } from './uuid.js';
 // Drawing tools, implemented as a Lightweight Charts series primitive.
 // Points are stored as { time, price } so drawings survive zooming, scrolling,
 // history loading and chart-type changes. Saved per symbol in localStorage.
@@ -242,7 +243,7 @@ export class DrawingLayer {
     this._syncStored();
     this.clearMeasurement();
     const p = { time, price };
-    const item = { id: crypto.randomUUID(), type: 'hline', p1: p, p2: { ...p },
+    const item = { id: newId(), type: 'hline', p1: p, p2: { ...p },
       color: TOOLS.hline.color, ...this._startStyle('hline') };
     this.items.push(item);
     this._changed(true);
@@ -315,7 +316,7 @@ export class DrawingLayer {
     if (!d) return false;
     const copy = clone(d);
     for (const k of Object.keys(copy)) if (k.startsWith('_')) delete copy[k];
-    copy.id = crypto.randomUUID();
+    copy.id = newId();
     delete copy.locked;
     this.items.push(copy);
     this._changed(true);
@@ -613,7 +614,7 @@ export class DrawingLayer {
     const p = { time: pt.time, price: pt.price };
     const spec = TOOLS[this.tool];
     if (spec.points === 1) {
-      const item = { id: crypto.randomUUID(), type: this.tool, p1: p, p2: { ...p }, color: spec.color, ...this._startStyle() };
+      const item = { id: newId(), type: this.tool, p1: p, p2: { ...p }, color: spec.color, ...this._startStyle() };
       if (this.tool === 'text') item.text = t('draw.tool.text');
       if (spec.symbol) { item.text = ''; item.size ??= this.symbolSize; this.focusText = true; }
       this.items.push(item);
@@ -623,7 +624,7 @@ export class DrawingLayer {
       return true;
     }
     if (!this.pending) {
-      this.pending = { id: crypto.randomUUID(), type: this.tool, p1: p, p2: { ...p }, color: spec.color, ...this._startStyle(), step: 1 };
+      this.pending = { id: newId(), type: this.tool, p1: p, p2: { ...p }, color: spec.color, ...this._startStyle(), step: 1 };
       if (this.tool === 'channel') this.pending.p3 = { ...p };
       this.onHistoryChange?.();
       this._request?.();

@@ -22,7 +22,7 @@ import { positionSettingsPanel, readSettingsInput, renderSettingsInputs, setting
 import { esc, formatNumber, formatVolume, uid, withAlpha, fixed, decimalComma, store } from './util.js';
 import { t, lang, locale } from './i18n.js';
 import { createTemplates, drawingStyleOf, stylePatch } from './templates.js';
-import { savedListHtml, bindSavedList, openPopover, closePopover, popoverOpen } from './saved-list.js';
+import { savedListHtml, bindSavedList, openPopover, closePopover, popoverOpen, popoverEl } from './saved-list.js';
 import { askConfirm } from './confirm-dialog.js';
 import { startDownload, whenDownloaded, formatBytes } from './history.js';
 
@@ -101,6 +101,19 @@ function renderDrawTemplates(anchor) {
     templates.setDefaultStyle(cur.type, b.dataset.tplDefault === 'set' ? drawingStyleOf(cur) : null);
     refresh();
   });
+}
+
+export function refreshDrawingTemplates() {
+  if (!popoverOpen('tpl-draw')) return;
+  const anchor = drawTpl.view?.q('[data-db="tpl"]');
+  if (!anchor) return;
+  const input = popoverEl()?.querySelector('[name="tplName"]');
+  const draft = input?.value;
+  const focused = input && input === document.activeElement;
+  renderDrawTemplates(anchor);
+  const next = popoverEl()?.querySelector('[name="tplName"]');
+  if (next && draft) next.value = draft;
+  if (focused) next?.focus();
 }
 
 function closeDrawTemplates() {
