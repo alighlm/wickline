@@ -3,8 +3,6 @@ services:
   wickline:
     build: .
     restart: unless-stopped
-    ports:
-      - "5173:5173"
     environment:
       HOST: 0.0.0.0
       PORT: "5173"
@@ -15,5 +13,21 @@ services:
     volumes:
       - ./secrets:/run/wickline-secrets:ro
       - wickline-data:/data
+  gateway:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - wickline
+    ports:
+      - "443:443"
+    environment:
+      WICKLINE_LAN_IP: "${WICKLINE_LAN_IP:?Set the Mac LAN IPv4 address in .env}"
+      WICKLINE_PASSWORD_HASH: "${WICKLINE_PASSWORD_HASH:?Set a Caddy bcrypt password hash in .env}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
 volumes:
+  caddy-data:
+  caddy-config:
   wickline-data:

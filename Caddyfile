@@ -1,0 +1,13 @@
+{
+	auto_https disable_redirects
+}
+
+https://localhost, https://{$WICKLINE_LAN_IP} {
+	tls internal
+	basic_auth {
+		owner {$WICKLINE_PASSWORD_HASH}
+	}
+	reverse_proxy wickline:5173 {
+		header_up -Authorization
+	}
+}

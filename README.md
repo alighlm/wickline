@@ -1,5 +1,7 @@
 # Wickline
 
+For the local Docker deployment, see [Sign in to your personal Wickline profile](docs/personal-profile.md).
+
 English · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md)
 
 A free, open-source charting platform.
