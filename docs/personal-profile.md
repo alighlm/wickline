@@ -1,6 +1,6 @@
 # Sign in to your personal Wickline profile
 
-Docker Compose serves Wickline through Caddy on HTTPS port 443. Use the same username and password on your Mac and phone to open the existing SQLite profile. The gateway protects the app, API, and data streams. The backend uses port 5173 inside the Compose network. The existing Wickline data volume and Telegram configuration are reused.
+Docker Compose serves Wickline through Caddy on HTTPS port 443. Use the same username and password on your Mac and phone to open the existing SQLite profile. Caddy handles TLS and Wickline checks the session before serving the app, API, or data streams. The backend uses port 5173 inside the Compose network. The existing Wickline data volume and Telegram configuration are reused.
 
 ## First start
 
@@ -27,16 +27,20 @@ Docker Compose serves Wickline through Caddy on HTTPS port 443. Use the same use
    ```
 
 7. Trust that certificate on the devices you use. On macOS, import it into Keychain Access and enable trust for SSL. Transfer the public certificate to your phone using a trusted channel. On iOS, install the downloaded profile and enable the root under **Settings → General → About → Certificate Trust Settings**. On Android, install it as a CA certificate in device security settings and use a browser that trusts user-installed CAs. The CA private key stays in the gateway volume.
-8. Open `https://localhost` on the Mac and `https://<WICKLINE_LAN_IP>` on the phone while connected to the same network. Enter username `owner` and the password you chose. The IP address and localhost work with Wickline's existing host and origin checks.
+8. Open `https://localhost` on the Mac and `https://<WICKLINE_LAN_IP>` on the phone while connected to the same network. Enter username `owner` and the password you chose. Select **Remember this browser for 30 days** on each personal device to stay signed in across browser restarts. The 30 days run from sign-in. With the box unchecked, Wickline issues a browser-session cookie and enforces a 12-hour maximum. A private browsing session generally clears its cookies when you close it.
+
+The login form supports 1Password. Save the username, password, and both HTTPS addresses in the same Login item. Each browser and hostname receives its own session. Open **Settings → Signed-in browsers and sign out** or visit `/account/sessions` to see active sessions, sign out, or revoke a lost device. Revocation closes that session's live price stream and blocks subsequent requests. Data already stored in a device’s browser remains on that device.
+
+Wickline puts a random session token in a Secure, HttpOnly, same-site cookie. Only its digest is saved in `sessions.sqlite` in the existing data volume. A server restart preserves valid sessions. The login form requires a same-origin POST over the HTTPS gateway.
 
 ## Verify access
 
-Run these checks from the checkout after exporting the public root. The first request should return 401. The second prompts for the password and should return 200. The third checks that Wickline has no published backend port.
+Run these checks from the checkout after exporting the public root. The first request should return 401 and the public login page should return 200. Then sign in in a browser and open `/api/health` there to see the authenticated response. The last command checks that Wickline has no published backend port.
 
 ```sh
 curl --cacert wickline-root.crt -s -o /dev/null -w '%{http_code}\n' https://localhost/api/health
-curl --cacert wickline-root.crt --user owner -s -o /dev/null -w '%{http_code}\n' https://localhost/api/health
+curl --cacert wickline-root.crt -s -o /dev/null -w '%{http_code}\n' https://localhost/account/login
 docker compose ps
 ```
 
-Only the gateway should publish a host port. If `http://localhost:5173` still opens, check for a separate instance of the standalone launcher or another Compose project. To rotate the password, generate a fresh hash, update `.env`, and run `docker compose up -d gateway`. Preserve the named data volumes across updates.
+Only the gateway should publish a host port. If `http://localhost:5173` still opens, check for a separate instance of the standalone launcher or another Compose project. To rotate the password, generate a fresh hash, update `.env`, and run `docker compose up -d wickline`. Changing the password hash invalidates existing sessions. Preserve the named data volumes across updates.
