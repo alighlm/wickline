@@ -80,6 +80,27 @@ try {
   assert.deepEqual(fresh.get('appearance'), mac.get('appearance'));
   assert.throws(() => db.apply({ id: 'bad-color', entries: [['dark:accent', ['#123456']]] }));
   assert.throws(() => db.apply({ id: 'bad-value', entries: [['default:__proto__', {}]] }));
+  // One origin, two tabs. Hold A's GET until B has committed and removed its pending key.
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  const slowTab = preferenceSync({ storage: fresh.storage,
+    request: async () => {
+      const old = db.snapshot();
+      entered.resolve();
+      await release.promise;
+      return old;
+    },
+    apply: () => assert.fail('An outdated response reached the UI'),
+    warn: error => { throw error; },
+  });
+  const slowRead = slowTab.sync();
+  await entered.promise;
+  fresh.set('theme', 'light');
+  await fresh.sync();
+  release.resolve();
+  await slowRead;
+  // A closes. B now gets 204; no future poll from A should be needed to restore the cache.
+  await fresh.sync();
+  assert.equal(fresh.get('theme'), 'light');
   console.log('Shared preferences passed migration, independent edits, retries, deletion and SQLite restart checks.');
 } finally {
   db.close();

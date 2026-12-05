@@ -3,6 +3,7 @@ import { newId } from './uuid.js';
 
 const prefix = 'wickline.preferences.pending.';
 const instanceKey = 'wickline.preferences.instance';
+const acknowledgementKey = 'wickline.preferences.lastAcknowledgement';
 const ordered = () => performance.timeOrigin + performance.now();
 
 // Storage is per origin. Each pending write has its own key, including across tabs.
@@ -23,6 +24,8 @@ export function preferenceSync({ storage, request, apply, warn, id = newId }) {
     const edits = outstanding().map(key => JSON.parse(storage.getItem(key))).filter(Boolean);
     for (const edit of edits.sort((a, b) => a.order - b.order)) {
       await request(edit);
+      // Signal every successful POST before dropping its pending entry, including retries.
+      storage.setItem(acknowledgementKey, id());
       storage.removeItem(prefix + edit.id);
     }
   }
@@ -31,7 +34,9 @@ export function preferenceSync({ storage, request, apply, warn, id = newId }) {
     busy = true;
     try {
       if (enabled) await flush();
+      let acknowledgement = storage.getItem(acknowledgementKey);
       let snapshot = await request(null, version);
+      if (acknowledgement !== storage.getItem(acknowledgementKey)) { version = ''; return; }
       if (!snapshot) return;
       enabled = true;
       if (storage.getItem(instanceKey) !== snapshot.instance) {
@@ -40,7 +45,9 @@ export function preferenceSync({ storage, request, apply, warn, id = newId }) {
         queue(entries, true);
         storage.setItem(instanceKey, snapshot.instance);
         await flush();
+        acknowledgement = storage.getItem(acknowledgementKey);
         snapshot = await request(null, '');
+        if (acknowledgement !== storage.getItem(acknowledgementKey)) { version = ''; return; }
       }
       // A user edit during the network request must be acknowledged before applying the remote view.
       if (outstanding().length) { version = ''; return; }
