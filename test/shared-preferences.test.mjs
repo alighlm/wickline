@@ -103,6 +103,48 @@ try {
   // A closes. B now gets 204; no future poll from A should be needed to restore the cache.
   await fresh.sync();
   assert.equal(fresh.get('theme'), 'light');
+  // A worker-style revision has no browser POST acknowledgement. A delayed
+  // older tab response still must not replace the newer shared cache.
+  const oldReadEntered = Promise.withResolvers(), oldReadRelease = Promise.withResolvers();
+  const olderTab = preferenceSync({ storage: fresh.storage,
+    request: async edit => {
+      assert.equal(edit, null);
+      const old = db.snapshot();
+      oldReadEntered.resolve();
+      await oldReadRelease.promise;
+      return old;
+    },
+    apply: () => assert.fail('Older preference snapshot reached the UI'),
+    warn: error => { throw error; },
+  });
+  const oldRead = olderTab.sync();
+  await oldReadEntered.promise;
+  db.apply({ id: 'worker-like-revision', instance: db.snapshot().instance, entries: [['theme', 'dark']] });
+  await fresh.sync();
+  oldReadRelease.resolve();
+  await oldRead;
+  assert.equal(fresh.get('theme'), 'dark');
+  const oldInstance = db.snapshot().instance;
+  const staleTab = preferenceSync({ storage: fresh.storage,
+    request: async (edit, version) => edit ? db.apply(edit) : db.snapshot(version),
+    apply: () => {}, warn: error => assert.equal(error.status, 409),
+  });
+  db.apply({ id: 'pre-reset-receipt', instance: oldInstance, entries: [['theme', 'light']] });
+  db.resetGeneration();
+  await fresh.sync();
+  staleTab.record('theme', 'dark', 'light');
+  const stalePending = Object.keys(fresh.storage).find(key => key.startsWith('wickline.preferences.pending.'));
+  assert.equal(JSON.parse(fresh.storage.getItem(stalePending)).instance, oldInstance);
+  await staleTab.sync();
+  assert(Object.keys(fresh.storage).some(key => key.startsWith('wickline.preferences.failed.')));
+  assert.throws(() => db.apply({ id: 'pre-reset-receipt', instance: oldInstance, entries: [['theme', 'light']] }),
+    error => error.status === 409);
+  assert.throws(() => db.apply({ id: 'stale-edit-1', instance: oldInstance, entries: [['theme', 'dark']] }),
+    error => error.status === 409);
+  db.apply({ id: 'fresh-edit-1', instance: db.snapshot().instance, entries: [['theme', 'dark']] });
+  assert.throws(() => db.apply({ id: 'fresh-edit-1', instance: oldInstance, entries: [['theme', 'dark']] }),
+    error => error.status === 409);
+  assert.equal(Object.fromEntries(db.snapshot().entries).theme, 'dark');
   // A browser at quota may still have room to replace an existing value.
   class FullStorage extends Storage {
     setItem(key, value) {

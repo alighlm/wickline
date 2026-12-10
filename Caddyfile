@@ -2,7 +2,7 @@
 	auto_https disable_redirects
 }
 
-https://localhost, https://{$WICKLINE_LAN_IP} {
+https://wickline.localhost, https://alis-macbook-air.local, https://localhost, https://{$WICKLINE_LAN_IP} {
 	tls internal
 	header >Cache-Control "no-store"
 	reverse_proxy wickline:5173 {

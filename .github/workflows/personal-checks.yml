@@ -1,0 +1,42 @@
+name: Personal deployment checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: node --check server.mjs
+      - run: node --check public/js/app.js
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - run: docker build -t wickline:check-${{ github.sha }} .
+      - name: Scan container image
+        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+        with:
+          image: wickline:check-${{ github.sha }}
+          severity-cutoff: high
+          only-fixed: true
+      - name: Check Compose configuration
+        run: WICKLINE_PASSWORD_HASH=fixture docker compose --env-file /dev/null config --quiet
+
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/dependency-review-action@v5
