@@ -625,6 +625,8 @@ function openSettings() {
   $('#set-td-rate').value = settings.tdRate;
   $('#set-api').value = settings.apiBase;
   $('#set-status').textContent = '';
+  $('#profile-export-row').hidden = !globalThis.wicklineSaveProfile;
+  $('#alert-worker-row').hidden = !globalThis.wicklineSaveProfile;
   $('#set-updates-row').hidden = !IS_DESKTOP;
   $('#set-updates').checked = store.get('updateCheck', true) !== false;
   // The running version, for bug reports (the desktop app and `npm start`; a static site has no server to ask).
@@ -713,6 +715,141 @@ async function saveProxySettings() {
   return false;
 }
 
+$('#alert-worker-refresh').addEventListener('click', async () => {
+  const status = $('#alert-worker-status');
+  const failures = $('#alert-worker-failures');
+  status.textContent = 'Checking…';
+  failures.replaceChildren();
+  try {
+    const response = await fetch('/api/alerts/status', { headers: { 'X-Wickline': '1' }, cache: 'no-store' });
+    if (!response.ok) throw new Error('Alert status unavailable (' + response.status + ')');
+    const { worker, failed } = await response.json();
+    const when = worker.lastPollAttempt ? new Date(worker.lastPollAttempt).toLocaleString() : 'not yet';
+    status.textContent = 'Active alerts: ' + worker.activeAlerts + '. Last check: ' + when +
+      '. Pending messages: ' + worker.pending + '. Failed messages: ' + worker.failed + '.';
+    for (const item of failed) {
+      const row = document.createElement('div');
+      const text = document.createElement('span');
+      text.textContent = 'Message ' + item.id + ': ' + item.failure + ' ';
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.textContent = 'Retry';
+      retry.addEventListener('click', async () => {
+        const result = await fetch('/api/alerts/retry', { method: 'POST',
+          headers: { 'X-Wickline': '1', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: item.id }) });
+        if (result.ok) $('#alert-worker-refresh').click();
+        else status.textContent = 'Could not retry message ' + item.id + '.';
+      });
+      row.append(text, retry);
+      failures.append(row);
+    }
+  } catch (error) { status.textContent = error.message; }
+});
+let importPreviewToken = '';
+const importStatus = $('#profile-import-status');
+function clearImportPreview() {
+  importPreviewToken = '';
+  $('#profile-import-apply').hidden = true;
+  $('#profile-import-confirm').hidden = true;
+}
+$('#profile-import-file').addEventListener('change', clearImportPreview);
+$('#profile-import-mode').addEventListener('change', clearImportPreview);
+$('#profile-import-preview').addEventListener('click', async () => {
+  clearImportPreview();
+  const file = $('#profile-import-file').files[0];
+  if (!file) { importStatus.textContent = 'Choose an exported JSON file.'; return; }
+  if (file.size > 16 * 1024 * 1024) { importStatus.textContent = 'The file exceeds the 16 MB import limit.'; return; }
+  const pending = Object.keys(localStorage).filter(key =>
+    key.startsWith('wickline.profile.pending.') || key.startsWith('wickline.preferences.pending.'));
+  if (pending.length) { importStatus.textContent = 'Wait for ' + pending.length + ' pending changes to sync.'; return; }
+  try {
+    const portable = JSON.parse(await file.text());
+    const mode = $('#profile-import-mode').value;
+    const response = await fetch('/api/profile/import/preview', { method: 'POST',
+      headers: { 'X-Wickline': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ portable, mode }) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Preview failed');
+    importPreviewToken = result.token;
+    const incoming = result.counts.incoming, existing = result.counts.existing;
+    importStatus.textContent = 'Incoming: ' + incoming.watchlist + ' watchlist entries, ' +
+      incoming.drawings + ' drawings, ' + incoming.preferences + ' preferences, ' + incoming.alerts +
+      ' alerts. Existing: ' + existing.watchlist + ' watchlist entries, ' + existing.drawings +
+      ' drawings, ' + existing.preferences + ' preferences, ' + existing.alerts + ' alerts. ' +
+      (mode === 'merge' ? 'Existing matching IDs and preference keys will be kept.' :
+        'Existing profile data will be replaced. Pending Telegram messages remain queued.');
+    if (mode === 'merge') {
+      const conflicts = result.conflicts || {};
+      const lines = [
+        ...Object.entries(conflicts.drawings || {}).flatMap(([symbol, ids]) =>
+          ids.map(id => 'Drawing ' + symbol + ': ' + id)),
+        ...(conflicts.alerts || []).map(id => 'Alert: ' + id),
+        ...(conflicts.preferences || []).map(key => 'Preference: ' + key),
+      ];
+      if (lines.length) {
+        const records = document.createElement('span');
+        records.style.whiteSpace = 'pre-wrap';
+        records.textContent = '\n' + lines.length + ' matching records will be kept instead of imported:\n' + lines.join('\n');
+        importStatus.append(records);
+      }
+    }
+    $('#profile-import-confirm').hidden = mode !== 'replace';
+    $('#profile-import-apply').hidden = false;
+  } catch (error) { importStatus.textContent = error.message; }
+});
+$('#profile-import-apply').addEventListener('click', async () => {
+  if (!importPreviewToken) return;
+  const mode = $('#profile-import-mode').value;
+  const confirmation = $('#profile-import-confirm-text').value;
+  if (mode === 'replace' && confirmation !== 'REPLACE') {
+    importStatus.textContent = 'Type REPLACE to confirm.';
+    return;
+  }
+  try {
+    const response = await fetch('/api/profile/import/apply', { method: 'POST',
+      headers: { 'X-Wickline': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: importPreviewToken, confirmation }) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Import could not start');
+    clearImportPreview();
+    importStatus.textContent = 'Applying import. Wickline will restart.';
+    for (let attempt = 0; attempt < 60; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      try {
+        const check = await fetch('/api/profile/import/result', { headers: { 'X-Wickline': '1' }, cache: 'no-store' });
+        if (!check.ok) continue;
+        const outcome = await check.json();
+        if (outcome.id !== result.id) continue;
+        if (!outcome.ok) { importStatus.textContent = outcome.error || 'Import failed'; return; }
+        location.reload();
+        return;
+      } catch { /* Service is restarting. */ }
+    }
+    importStatus.textContent = 'Import result is unavailable. Reload Wickline to check the profile.';
+  } catch (error) { importStatus.textContent = error.message; }
+});
+$('#profile-export').addEventListener('click', async () => {
+  const status = $('#profile-export-status');
+  const pending = Object.keys(localStorage).filter(key =>
+    key.startsWith('wickline.profile.pending.') || key.startsWith('wickline.preferences.pending.'));
+  if (pending.length) {
+    status.textContent = pending.length + ' pending changes. Wait for sync before exporting.';
+    return;
+  }
+  status.textContent = 'Preparing export…';
+  try {
+    const response = await fetch('/api/profile/export', { headers: { 'X-Wickline': '1' }, cache: 'no-store' });
+    if (!response.ok) throw new Error('Export failed (' + response.status + ')');
+    const blob = await response.blob();
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'wickline-profile-' + new Date().toISOString().slice(0, 10) + '.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    status.textContent = 'Export downloaded. Browser-only layouts, scripts and pending edits are outside this file.';
+  } catch (error) { status.textContent = error.message; }
+});
 $('#settings-btn').addEventListener('click', openSettings);
 $('#data-mode').addEventListener('click', openSettings);
 settingsModal.addEventListener('mousedown', (e) => { if (e.target === settingsModal) settingsModal.hidden = true; });

@@ -14,9 +14,9 @@ const hash = hashSync(secret, 4);
 const dir = mkdtempSync(path.join(tmpdir(), 'wickline-login-'));
 const db = path.join(dir, 'sessions.sqlite');
 let time = Date.now(), login = openOwnerLogin(db, hash, () => time);
-function request(url, { fields, cookie = '', origin = 'https://localhost', accept = '*/*', agent = 'Macintosh Chrome' } = {}) {
+function request(url, { fields, cookie = '', host = 'localhost', origin = 'https://' + host, accept = '*/*', agent = 'Macintosh Chrome' } = {}) {
   const req = Object.assign(Readable.from(fields ? [Buffer.from(new URLSearchParams(fields).toString())] : []),
-    { url, method: fields ? 'POST' : 'GET', headers: { host: 'localhost', origin, cookie, accept,
+    { url, method: fields ? 'POST' : 'GET', headers: { host, origin, cookie, accept,
       'user-agent': agent, 'content-type': 'application/x-www-form-urlencoded' } });
   const res = Object.assign(new EventEmitter(), {
     writeHead(status, headers) { Object.assign(this, { status, headers }); },
@@ -42,6 +42,18 @@ try {
   const form = await request('/account/login');
   assert.match(form.body, /autocomplete="current-password"/);
   assert.match(form.body, /Remember this browser for 30 days/);
+  for (const host of ['wickline.localhost', 'alis-macbook-air.local']) {
+    const page = await request('/account/login', { host });
+    assert.equal(page.headers['Referrer-Policy'], 'same-origin');
+    const credentials = { username: 'owner', password: secret };
+    for (const origin of ['null', 'https://elsewhere.test']) {
+      assert.equal((await request('/account/login', { host, fields: credentials, origin })).status, 403);
+    }
+    const signedIn = await request('/account/login', { host, fields: credentials });
+    assert.equal(signedIn.status, 303);
+    const cookie = signedIn.headers['Set-Cookie'].split(';')[0];
+    assert.equal((await request(signedIn.headers.Location, { host, cookie })).status, 200);
+  }
   const fields = { username: 'owner', password: 'wrong' };
   assert.equal((await request('/account/login', { fields })).status, 401);
   assert.equal((await request('/account/login', { fields, origin: 'https://elsewhere.test' })).status, 403);

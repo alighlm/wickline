@@ -1,0 +1,11 @@
+http:
+  routers:
+    wickline:
+      entryPoints: [web]
+      rule: Host(`wickline.aligh.dev`)
+      service: wickline
+  services:
+    wickline:
+      loadBalancer:
+        servers:
+          - url: http://wickline:5173

@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Wickline SQLite backup
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 UTC
+Persistent=true
+Unit=wickline-backup.service
+
+[Install]
+WantedBy=timers.target

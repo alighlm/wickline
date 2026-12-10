@@ -1,3 +1,7 @@
+import { exportProfile } from './lib/profile-export.mjs';
+import { randomUUID } from 'node:crypto';
+import { createImportPreviewSession } from './lib/profile-import.mjs';
+import { queueImport, importResult, processPendingImport } from './lib/import-request.mjs';
 // OPTIONAL Wickline server. The app in public/ is a static site that runs anywhere without it.
 // Running this adds keyless stock data: it relays Yahoo Finance (which blocks direct browser
 // requests from other sites), the live Yahoo price stream, Yahoo screeners and live Nasdaq lists.
@@ -29,6 +33,9 @@ import { CryptocapStore } from './lib/cryptocap.mjs';
 import { monthOf } from './lib/history-store.mjs';
 import { alpacaSymbol, alpacaBars, inUsSession, isBinanceProvider } from './lib/history-sources.mjs';
 import os from 'node:os';
+import { logEvent } from './lib/ops-log.mjs';
+import { validateDeploymentConfig } from './lib/deployment-config.mjs';
+import { readiness } from './lib/readiness.mjs';
 
 // The app's version (package.json), reported by /api/health for the desktop app's update notice.
 const VERSION = (() => { try { return JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version; } catch { return null; } })();
@@ -464,16 +471,19 @@ async function testAlpaca({ keyId, secret }) {
   }
 }
 
+const deploymentHosts = new Set((process.env.WICKLINE_ALLOWED_HOSTS || '').toLowerCase()
+  .split(',').map(host => host.trim()).filter(Boolean));
+
 /**
  * History requests come only from Wickline's own page: they carry X-Wickline (which a page on another
  * site can't send without a preflight this server refuses), any Origin is this server's, and the Host
- * is an address or localhost, never a name (a DNS-rebinding page can't pretend to be this server).
+ * is an IP, localhost, or a hostname explicitly configured for this deployment.
  */
 function trustedRequest(req) {
   if (req.headers['x-wickline'] !== '1') return false;
   const host = String(req.headers.host || '').toLowerCase();
   const hostname = host.replace(/:\d+$/, '');
-  if (!(hostname === 'localhost' || /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) || /^\[[0-9a-f:.]+\]$/.test(hostname))) return false;
+  if (!(deploymentHosts.has(hostname) || hostname === 'localhost' || /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) || /^\[[0-9a-f:.]+\]$/.test(hostname))) return false;
   const origin = req.headers.origin;
   if (!origin) return true;
   try { return new URL(origin).host.toLowerCase() === host; } catch { return false; }
@@ -1401,9 +1411,12 @@ async function serveFile(filePath, res) {
 
 // Nothing a request does may stop the server: in the desktop app it runs inside the app itself.
 async function handleRequest(req, res) {
+  const requestId = randomUUID();
+  res.setHeader('X-Request-Id', requestId);
   try {
     await routeRequest(req, res);
-  } catch {
+  } catch (error) {
+    logEvent('error', 'http', 'request_failed', { requestId, code: error?.code || 'UNHANDLED' });
     try {
       if (!res.headersSent) sendJson(res, 500, { error: 'Internal server error' });
       else res.destroy();
@@ -1411,13 +1424,18 @@ async function handleRequest(req, res) {
   }
 }
 
-let profile, ownerLogin;
+let profile, ownerLogin, alertWorker;
+const importPreviews = createImportPreviewSession();
 async function routeRequest(req, res) {
   let url;
   try { url = new URL(req.url, `http://${req.headers.host || 'localhost'}`); } catch { return sendJson(res, 400, { error: 'Bad request' }); }
   if (url.pathname === '/api/profile' && process.env.WICKLINE_PROFILE_DB) {
     if (!trustedRequest(req)) return sendPrivate(res, 403, { error: 'Forbidden' });
-    if (req.method === 'GET') return sendPrivate(res, 200, profile.snapshot());
+    if (req.method === 'GET') {
+      const snapshot = profile.snapshot(req.headers['x-wickline-version']);
+      if (!snapshot) { res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end(); }
+      return sendPrivate(res, 200, snapshot);
+    }
     if (req.method !== 'POST') return sendPrivate(res, 405, { error: 'Expected POST' });
     try {
       profile.apply(await readJson(req, 16 * 1024 * 1024));
@@ -1452,52 +1470,191 @@ export async function startServer({ port = PORT, host = HOST, dataDir = null } =
       preferences = openPreferences(path.join(dataDir, 'preferences.sqlite'));
     } catch (error) {
       if (error.code !== 'ERR_UNKNOWN_BUILTIN_MODULE') throw error;
-      console.warn('Shared preferences require a Node runtime with node:sqlite.');
+      logEvent('warn', 'preferences', 'sqlite_unavailable');
     }
   }
   return new Promise((resolve, reject) => {
     const dispatch = (req, res) => {
+      if (req.url === '/api/ready') {
+        if (!ownerLogin) return sendPrivate(res, 404, { error: 'Not found' });
+        if (req.method !== 'GET') return sendPrivate(res, 405, { error: 'Expected GET' });
+        if (!trustedRequest(req)) return sendPrivate(res, 403, { error: 'Forbidden' });
+        const state = readiness({ profile, preferences, worker: alertWorker });
+        return sendPrivate(res, state.ready ? 200 : 503, state);
+      }
       if (preferences && req.url === '/api/preferences') return handlePreferences(req, res, preferences);
+      if (alertWorker && req.url === '/api/alerts/status') {
+        if (req.method !== 'GET') return sendPrivate(res, 405, { error: 'Expected GET' });
+        if (!trustedRequest(req)) return sendPrivate(res, 403, { error: 'Forbidden' });
+        return sendPrivate(res, 200, { worker: alertWorker.status(), failed: profile.alerts.failedDeliveries(), delivered: profile.alerts.deliveryHistory() });
+      }
+      if (alertWorker && req.url === '/api/alerts/retry') {
+        if (req.method !== 'POST') return sendPrivate(res, 405, { error: 'Expected POST' });
+        if (!trustedRequest(req)) return sendPrivate(res, 403, { error: 'Forbidden' });
+        return readJson(req, 1024).then(({ id }) => {
+          if (!Number.isSafeInteger(id) || id < 1) return sendPrivate(res, 400, { error: 'Invalid notification ID' });
+          return sendPrivate(res, profile.alerts.retryFailed(id, Date.now()) ? 200 : 404, { retried: true });
+        }).catch(error => sendPrivate(res, error.status || 500, { error: 'Retry failed' }));
+      }
+      if (preferences && profile && req.url === '/api/profile/import/preview') {
+        if (!ownerLogin || process.env.WICKLINE_REQUIRE_LOGIN !== '1') return sendPrivate(res, 403, { error: 'Import requires owner login' });
+        if (req.method !== 'POST') return sendPrivate(res, 405, { error: 'Expected POST' });
+        if (!trustedRequest(req)) return sendPrivate(res, 403, { error: 'Forbidden' });
+        return readJson(req, 16 * 1024 * 1024).then(({ portable, mode }) =>
+          sendPrivate(res, 200, importPreviews.preview(portable, exportProfile(profile, preferences), mode)))
+          .catch(error => sendPrivate(res, error.status || 500, { error: error.status ? error.message : 'Import preview failed' }));
+      }
+      if (preferences && profile && req.url === '/api/profile/import/apply') {
+        if (!ownerLogin || process.env.WICKLINE_REQUIRE_LOGIN !== '1') return sendPrivate(res, 403, { error: 'Import requires owner login' });
+        if (req.method !== 'POST') return sendPrivate(res, 405, { error: 'Expected POST' });
+        if (!trustedRequest(req)) return sendPrivate(res, 403, { error: 'Forbidden' });
+        return readJson(req, 1024).then(async ({ token, confirmation }) => {
+          const plan = importPreviews.get(token);
+          if (plan.mode === 'replace' && confirmation !== 'REPLACE') {
+            return sendPrivate(res, 400, { error: 'Type REPLACE to confirm' });
+          }
+          const dataDir = process.env.WICKLINE_DATA_DIR;
+          if (!dataDir || !process.env.WICKLINE_PROFILE_DB || process.env.WICKLINE_REQUIRE_LOGIN !== '1') {
+            return sendPrivate(res, 403, { error: 'Import requires the owner deployment' });
+          }
+          const current = exportProfile(profile, preferences);
+          if (JSON.stringify(current.profile) !== plan.source) {
+            return sendPrivate(res, 409, { error: 'Profile changed. Preview import again.' });
+          }
+          if (plan.mode === 'replace') {
+            plan.generationFence = profile.snapshot('').version.split('/')[0];
+          }
+          const id = randomUUID();
+          await queueImport(dataDir, {
+            id, portable: plan.portable, mode: plan.mode, source: plan.source,
+            generationFence: plan.generationFence,
+          });
+          importPreviews.consume(token);
+          sendPrivate(res, 202, { id });
+          setImmediate(() => process.kill(process.pid, 'SIGTERM'));
+        }).catch(error => sendPrivate(res, error.status || 500, { error: error.status ? error.message : 'Import could not start' }));
+      }
+      if (preferences && profile && req.url === '/api/profile/import/result') {
+        if (!ownerLogin || process.env.WICKLINE_REQUIRE_LOGIN !== '1') return sendPrivate(res, 403, { error: 'Import requires owner login' });
+        if (req.method !== 'GET') return sendPrivate(res, 405, { error: 'Expected GET' });
+        if (!trustedRequest(req)) return sendPrivate(res, 403, { error: 'Forbidden' });
+        return importResult(process.env.WICKLINE_DATA_DIR).then(result => sendPrivate(res, 200, result || { pending: true }));
+      }
+      if (preferences && profile && req.url === '/api/profile/export') {
+        if (req.method !== 'GET') return sendPrivate(res, 405, { error: 'Expected GET' });
+        if (!trustedRequest(req)) return sendPrivate(res, 403, { error: 'Forbidden' });
+        return sendPrivate(res, 200, exportProfile(profile, preferences));
+      }
       return handleRequest(req, res);
     };
-    const server = http.createServer(ownerLogin ? ownerLogin.protect(dispatch) : dispatch);
-    server.once('close', () => preferences?.close());
-    server.once('error', reject);
-    server.listen(port, host, () => resolve({ server, port: server.address().port }));
+    const serve = ownerLogin ? ownerLogin.protect(dispatch) : dispatch;
+    const requests = new Set();
+    const streams = new Set();
+    const server = http.createServer((req, res) => {
+      const host = String(req.headers.host || '').toLowerCase().replace(/:443$/, '');
+      if (deploymentHosts.size && !deploymentHosts.has(host)) return sendPrivate(res, 403, { error: 'Unrecognized host' });
+      if (req.url.split('?')[0] === '/api/yahoo/stream') {
+        streams.add(res);
+        res.once('close', () => streams.delete(res));
+      }
+      const request = serve(req, res);
+      requests.add(request);
+      request.then(() => requests.delete(request), () => {
+        requests.delete(request);
+        res.destroy();
+      });
+    });
+    const drained = new Promise(done => {
+      server.once('close', async () => {
+        // A disconnected client can still have a password check or write in flight.
+        await Promise.allSettled(requests);
+        preferences?.close();
+        done();
+      });
+    });
+    const stop = () => {
+      server.close();
+      for (const stream of streams) stream.destroy();
+      const deadline = setTimeout(() => server.closeAllConnections(), 5000).unref();
+      return drained.finally(() => clearTimeout(deadline));
+    };
+    const onListenError = error => { preferences?.close(); reject(error); };
+    server.once('error', onListenError);
+    try {
+      server.listen(port, host, () => {
+        server.removeListener('error', onListenError);
+        resolve({ server, port: server.address().port, stop });
+      });
+    } catch (error) { onListenError(error); }
   });
 }
 
 // `npm start` / `node server.mjs`
-if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
-  if (process.env.WICKLINE_REQUIRE_LOGIN === '1') {
-    const { openOwnerLogin } = await import('./lib/owner-login.mjs');
-    ownerLogin = openOwnerLogin(path.join(process.env.WICKLINE_DATA_DIR, 'sessions.sqlite'), process.env.WICKLINE_PASSWORD_HASH);
-  }
-  if (process.env.WICKLINE_PROFILE_DB) {
-    const { openProfile } = await import('./lib/profile.mjs');
-    profile = openProfile(process.env.WICKLINE_PROFILE_DB);
-  }
-  const proxy = envProxy();
-  if (proxy.error) console.warn(`Ignoring the proxy "${proxy.text}": ${proxy.error}`);
-  if (proxy.url) {
-    await setServerProxy(proxy.url);
-    console.log(`Connecting through the proxy ${proxy.url.replace(/\/\/[^@/]*@/, '//')}`);
-  }
-  const { port } = await startServer({ dataDir: process.env.WICKLINE_DATA_DIR || path.join(os.homedir(), '.wickline') });
-  if (profile) {
-    const { priceSource, telegramSender, createWorker, runLoop } = await import('./lib/alert-worker.mjs');
-    const tokenFile = process.env.TELEGRAM_BOT_TOKEN_FILE;
-    let token;
-    if (tokenFile) {
-      try { token = readFileSync(tokenFile, 'utf8').trim(); }
-      catch (err) { if (err.code !== 'ENOENT') throw err; }
+async function runStandalone() {
+  validateDeploymentConfig(process.env);
+  let started;
+  const stopLoops = [];
+  let signal;
+  const stopping = new Promise(resolve => { signal = resolve; });
+  process.on('SIGTERM', signal);
+  process.on('SIGINT', signal);
+  try {
+    if (process.env.WICKLINE_DATA_DIR) {
+      await mkdir(process.env.WICKLINE_DATA_DIR, { recursive: true });
+      if (process.env.WICKLINE_PROFILE_DB) {
+        await processPendingImport(process.env.WICKLINE_DATA_DIR, process.env.WICKLINE_PROFILE_DB);
+      }
     }
-    const chat = process.env.TELEGRAM_CHAT_ID;
-    const send = token && chat ? telegramSender(token, chat) : null;
-    if (!send) console.warn('Telegram is unconfigured. Triggered messages will queue until credentials are supplied.');
-    const worker = createWorker(profile.alerts, priceSource({ yahooGet, capSeries: id => cryptocap.series(id) }), send);
-    runLoop(() => worker.poll(), 60000);
-    runLoop(() => worker.deliver(), 5000);
+    if (process.env.WICKLINE_REQUIRE_LOGIN === '1') {
+      const { openOwnerLogin } = await import('./lib/owner-login.mjs');
+      ownerLogin = openOwnerLogin(path.join(process.env.WICKLINE_DATA_DIR, 'sessions.sqlite'), process.env.WICKLINE_PASSWORD_HASH);
+    }
+    if (process.env.WICKLINE_PROFILE_DB) {
+      const { openProfile } = await import('./lib/profile.mjs');
+      profile = openProfile(process.env.WICKLINE_PROFILE_DB);
+    }
+    const proxy = envProxy();
+    if (proxy.error) logEvent('warn', 'proxy', 'configuration_ignored');
+    if (proxy.url) {
+      await setServerProxy(proxy.url);
+      logEvent('info', 'proxy', 'connected');
+    }
+    started = await startServer({ dataDir: process.env.WICKLINE_DATA_DIR || path.join(os.homedir(), '.wickline') });
+    if (profile) {
+      const { priceSource, telegramSender, createWorker, runLoop } = await import('./lib/alert-worker.mjs');
+      const tokenFile = process.env.TELEGRAM_BOT_TOKEN_FILE;
+      let token;
+      if (tokenFile) {
+        try { token = readFileSync(tokenFile, 'utf8').trim(); }
+        catch (err) { if (err.code !== 'ENOENT') throw err; }
+      }
+      const chat = process.env.TELEGRAM_CHAT_ID;
+      const send = token && chat ? telegramSender(token, chat) : null;
+      if (!send) logEvent('warn', 'telegram', 'unconfigured');
+      const concurrency = Number(process.env.WICKLINE_ALERT_CONCURRENCY || 3);
+      const pollInterval = Number(process.env.WICKLINE_ALERT_POLL_MS || 60000);
+      if (!Number.isSafeInteger(pollInterval) || pollInterval < 5000 || pollInterval > 3600000) {
+        throw new Error('Invalid WICKLINE_ALERT_POLL_MS');
+      }
+      const worker = createWorker(profile.alerts, priceSource({ yahooGet, capSeries: id => cryptocap.series(id) }),
+        send, Date.now, { concurrency });
+      alertWorker = worker;
+      stopLoops.push(runLoop(worker.poll, pollInterval), runLoop(worker.deliver, 5000));
+    }
+    logEvent('info', 'server', 'listening', { port: started.port });
+    await stopping;
+  } finally {
+    try {
+      await Promise.all([started?.stop(), ...stopLoops.map(stop => stop())]);
+    } finally {
+      profile?.close();
+      ownerLogin?.close();
+      process.off('SIGTERM', signal);
+      process.off('SIGINT', signal);
+    }
   }
-  console.log(`Wickline running at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${port}`);
+}
+
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  await runStandalone();
 }
