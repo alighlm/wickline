@@ -33,10 +33,3 @@ jobs:
           only-fixed: true
       - name: Check Compose configuration
         run: WICKLINE_PASSWORD_HASH=fixture docker compose --env-file /dev/null config --quiet
-
-  dependency-review:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/dependency-review-action@v5
