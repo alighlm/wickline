@@ -120,6 +120,11 @@
 
   <main class="workspace">
     <div id="charts" class="charts" data-layout="1" aria-label="Charts" data-i18n-aria-label="app.charts"></div>
+    <div class="mobile-symbol-nav" aria-label="Watchlist chart navigation">
+      <button id="wl-prev" type="button" aria-label="Previous watchlist symbol" title="Previous symbol">‹</button>
+      <span id="wl-position" aria-live="polite"></span>
+      <button id="wl-next" type="button" aria-label="Next watchlist symbol" title="Next symbol">›</button>
+    </div>
     <section id="editor" class="editor" hidden aria-label="Script editor" data-i18n-aria-label="app.ed.title">
       <div class="ed-resize" title="Drag to resize" data-i18n-title="common.dragToResize"></div>
       <div class="ed-bar">
@@ -239,6 +244,12 @@
       <button data-tab="alerts" role="tab" data-i18n="app.side.alerts">Alerts <span id="alert-count" class="badge" hidden></span></button>
     </div>
     <section class="side-panel" data-panel="watchlist">
+      <div class="wl-lists">
+        <select id="wl-list" class="select" aria-label="Watchlist"></select>
+        <button id="wl-list-create" class="tb-btn icon" type="button" title="Create watchlist" aria-label="Create watchlist">＋</button>
+        <button id="wl-list-rename" class="tb-btn icon" type="button" title="Rename watchlist" aria-label="Rename watchlist">✎</button>
+        <button id="wl-list-delete" class="tb-btn icon" type="button" title="Delete watchlist" aria-label="Delete watchlist">×</button>
+      </div>
       <div class="wl-head">
         <button id="wl-browse" class="link-btn" title="Every US stock and ETF, every crypto pair, plus world indices, forex, futures and more" data-i18n-title="app.wl.browseTip" data-i18n="app.wl.browse">Browse all markets (15,000+) →</button>
         <div>

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   isSection, sectionName, sectionOf, symbolsOf, cleanList, uniqueName, addSection, renameSection,
   removeSection, moveEntry, sectionsBySymbol,
+  asWatchlists, cleanWatchlists, uniqueListName, mergeWatchlists,
 } from '../public/js/watchlist.js';
 
 let failed = 0;
@@ -69,6 +70,27 @@ test('each symbol knows its section', () => {
   assert.equal(m.get('A'), '');
   assert.equal(m.get('ETH'), 'Crypto');
   assert.equal(m.get('NVDA'), 'Tech');
+});
+
+test('a legacy list becomes a named default without losing sections', () => {
+  assert.deepEqual(cleanWatchlists(['§Crypto', 'BINANCE:BTCUSDT']),
+    [{ id: 'default', name: 'Default', entries: ['§Crypto', 'BINANCE:BTCUSDT'] }]);
+  assert.equal(uniqueListName([{ id: 'a', name: 'Crypto' }], 'crypto'), 'crypto 2');
+  assert.equal(asWatchlists([{ id: 'a', name: 'Crypto', entries: [] }])[0].id, 'a');
+});
+
+test('concurrent devices keep changes to separate lists and the same list', () => {
+  const base = [{ id: 'default', name: 'Default', entries: ['YAHOO:AAPL'] },
+    { id: 'crypto', name: 'Crypto', entries: ['BINANCE:BTCUSDT'] }];
+  const first = mergeWatchlists(base, base, [{ ...base[0], entries: ['YAHOO:AAPL', 'YAHOO:MSFT'] }, base[1]]);
+  const second = mergeWatchlists(first, base, [base[0], { ...base[1], entries: ['BINANCE:BTCUSDT', 'BINANCE:ETHUSDT'] }]);
+  assert.deepEqual(second[0].entries, ['YAHOO:AAPL', 'YAHOO:MSFT']);
+  assert.deepEqual(second[1].entries, ['BINANCE:BTCUSDT', 'BINANCE:ETHUSDT']);
+  const third = mergeWatchlists(second, base, [{ ...base[0], entries: ['YAHOO:AAPL', 'YAHOO:NVDA'] }, base[1]]);
+  assert.deepEqual(new Set(third[0].entries), new Set(['YAHOO:AAPL', 'YAHOO:MSFT', 'YAHOO:NVDA']));
+  const imported = mergeWatchlists(second, [], [{ id: 'default', name: 'Default', entries: ['YAHOO:GOOG'] }], true);
+  assert(imported[0].entries.includes('YAHOO:GOOG'));
+  assert.equal(imported.length, 2);
 });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');

@@ -4,6 +4,7 @@ import { planPortableImport, createImportPreviewSession } from '../lib/profile-i
 const document = profile => ({
   schemaVersion: 1, exportedAt: '2026-12-09T00:00:00.000Z', profile,
 });
+const entries = lists => lists[0].entries;
 const drawing = (id, price) => ({ id, type: 'hline', p1: { price } });
 const alert = (id, active) => ({
   id, symbol: 'YAHOO:AAPL', condition: 'up', price: 100,
@@ -25,14 +26,14 @@ let time = 1000;
 const previews = createImportPreviewSession({ ttlMs: 100, clock: () => time });
 const initialPreview = previews.preview(imported, current, 'merge');
 assert.equal(initialPreview.counts.incoming.alerts, 3);
-assert.deepEqual(previews.consume(initialPreview.token).next.watchlist,
+assert.deepEqual(entries(previews.consume(initialPreview.token).next.watchlist),
   ['§Stocks', 'YAHOO:AAPL', 'YAHOO:MSFT']);
 assert.throws(() => previews.consume(initialPreview.token), /expired/);
 const expiring = previews.preview(imported, current, 'replace');
 time += 100;
 assert.throws(() => previews.consume(expiring.token), /expired/);
 const merge = planPortableImport(imported, current, 'merge');
-assert.deepEqual(merge.next.watchlist, ['§Stocks', 'YAHOO:AAPL', 'YAHOO:MSFT']);
+assert.deepEqual(entries(merge.next.watchlist), ['§Stocks', 'YAHOO:AAPL', 'YAHOO:MSFT']);
 assert.deepEqual(merge.next.drawings['YAHOO:AAPL'], [drawing('shared', 100), drawing('new', 300)]);
 assert.deepEqual(merge.conflicts.drawings['YAHOO:AAPL'], ['shared']);
 assert.deepEqual(merge.conflicts.alerts, ['shared']);
@@ -44,8 +45,15 @@ assert.equal(merge.next.alerts.find(item => item.id === 'new').triggeredAt, null
 assert.equal(merge.next.alerts.find(item => item.id === 'old').active, false);
 assert.equal(merge.next.alerts.find(item => item.id === 'old').triggeredAt, 1000);
 const replace = planPortableImport(imported, current, 'replace');
-assert.deepEqual(replace.next.watchlist, imported.profile.watchlist);
+assert.deepEqual(entries(replace.next.watchlist), imported.profile.watchlist);
 assert.deepEqual(replace.next.drawings, imported.profile.drawings);
+const namedExport = { ...imported, schemaVersion: 2, profile: { ...imported.profile,
+  watchlist: [{ id: 'default', name: 'Default', entries: ['§Stocks', 'YAHOO:MSFT'] },
+    { id: 'crypto', name: 'Crypto', entries: ['BINANCE:BTCUSDT'] }] } };
+const namedMerge = planPortableImport(namedExport, current, 'merge');
+assert.equal(namedMerge.next.watchlist.length, 2);
+assert.deepEqual(namedMerge.next.watchlist[1], namedExport.profile.watchlist[1]);
+assert.equal(namedMerge.preview.incoming.watchlist, 3);
 assert.equal(replace.next.preferences.theme, 'light');
 assert.equal(replace.next.alerts.find(item => item.id === 'shared').triggeredAt, null);
 assert.deepEqual(current.profile.drawings['YAHOO:AAPL'], [drawing('shared', 100)]);
@@ -80,6 +88,8 @@ try {
   raw.close();
   prefs.apply({ id: 'theme-0001', entries: [['theme', 'dark']] });
   const original = exportProfile(profile, prefs);
+  assert.equal(original.schemaVersion, 2);
+  assert.deepEqual(original.profile.watchlist[0].entries, ['YAHOO:AAPL']);
   const initialVersion = profile.snapshot('').version.split('/')[0];
   const initialPreferenceInstance = prefs.snapshot().instance;
   profile.close(); prefs.close();
@@ -94,7 +104,7 @@ try {
   replacePlan.generationFence = initialVersion;
   await applyPortableImportOffline({ dataDir: dir, profileFile, plan: replacePlan });
   profile = openProfile(profileFile); prefs = openPreferences(path.join(dir, 'preferences.sqlite'));
-  assert.deepEqual(profile.snapshot()['wickline.watchlist'], ['YAHOO:MSFT']);
+  assert.deepEqual(entries(profile.snapshot()['wickline.watchlist']), ['YAHOO:MSFT']);
   const replacedVersion = profile.snapshot('').version;
   assert.notEqual(replacedVersion.split('/')[0], initialVersion);
   const requiredDb = new DatabaseSync(profileFile);
@@ -125,7 +135,7 @@ try {
   assert.equal(await recoverPortableImport(dir, profileFile), true);
   assert.equal(await recoverPortableImport(dir, profileFile), false);
   profile = openProfile(profileFile); prefs = openPreferences(path.join(dir, 'preferences.sqlite'));
-  assert.deepEqual(profile.snapshot()['wickline.watchlist'], ['YAHOO:MSFT']);
+  assert.deepEqual(entries(profile.snapshot()['wickline.watchlist']), ['YAHOO:MSFT']);
   assert.equal(profile.alerts.due(observed).length, 1);
   assert.equal(prefs.snapshot().entries.find(([key]) => key === 'theme')[1], 'light');
 
@@ -140,7 +150,7 @@ try {
   profile.close(); prefs.close();
   await applyPortableImportOffline({ dataDir: dir, profileFile, plan: mergePlan });
   profile = openProfile(profileFile); prefs = openPreferences(path.join(dir, 'preferences.sqlite'));
-  assert.deepEqual(profile.snapshot()['wickline.watchlist'], ['YAHOO:MSFT', 'YAHOO:NVDA']);
+  assert.deepEqual(entries(profile.snapshot()['wickline.watchlist']), ['YAHOO:MSFT', 'YAHOO:NVDA']);
   assert.equal(profile.alerts.due(observed).length, 1);
   assert.equal(profile.snapshot('').version.split('/')[0], beforeMergeVersion.split('/')[0]);
   assert.equal(Number(profile.snapshot('').version.split('/')[1]), Number(beforeMergeVersion.split('/')[1]) + 1);
@@ -159,7 +169,7 @@ try {
   await processPendingImport(dir, profileFile);
   assert.deepEqual(await importResult(dir), { id: queuedId, ok: true, mode: 'merge' });
   profile = openProfile(profileFile); prefs = openPreferences(path.join(dir, 'preferences.sqlite'));
-  assert(profile.snapshot()['wickline.watchlist'].includes('YAHOO:TSLA'));
+  assert(entries(profile.snapshot()['wickline.watchlist']).includes('YAHOO:TSLA'));
   const beforeStale = exportProfile(profile, prefs);
   profile.close(); prefs.close();
   const staleId = randomUUID();
@@ -185,7 +195,7 @@ try {
   await processPendingImport(dir, profileFile);
   assert.deepEqual(await importResult(dir), { id: acceptedId, ok: true, mode: 'replace' });
   profile = openProfile(profileFile); prefs = openPreferences(path.join(dir, 'preferences.sqlite'));
-  assert.deepEqual(profile.snapshot()['wickline.watchlist'], ['YAHOO:TSLA']);
+  assert.deepEqual(entries(profile.snapshot()['wickline.watchlist']), ['YAHOO:TSLA']);
   assert.notEqual(profile.snapshot('').version.split('/')[0], replaceInstance);
   const crashSource = exportProfile(profile, prefs);
   const crashPlan = planPortableImport(mergeFile, crashSource, 'merge');
@@ -228,7 +238,7 @@ try {
   await importing;
   await competitorDone;
   profile = openProfile(profileFile); prefs = openPreferences(path.join(dir, 'preferences.sqlite'));
-  assert(profile.snapshot()['wickline.watchlist'].includes('YAHOO:NVDA'));
+  assert(entries(profile.snapshot()['wickline.watchlist']).includes('YAHOO:NVDA'));
   console.log('Offline import and crash recovery passed.');
 } finally {
   try { profile.close(); } catch {}

@@ -69,7 +69,7 @@ try {
   unrecognized.prepare('INSERT INTO preference_cells VALUES (?,?)').run('provider:token', '"secret"');
   unrecognized.close();
   const exported = exportProfile(profile, prefs, '2026-01-01T00:00:00.000Z');
-  assert.equal(exported.schemaVersion, 1);
+  assert.equal(exported.schemaVersion, 2);
   assert.equal(exported.profile.preferences.theme, 'light');
   assert.equal(exported.profile.preferences['provider:token'], undefined);
   assert(!JSON.stringify(exported).includes('secret'));
