@@ -1475,8 +1475,9 @@ export async function startServer({ port = PORT, host = HOST, dataDir = null } =
   }
   return new Promise((resolve, reject) => {
     const dispatch = (req, res) => {
+      const authorizedDeployment = ownerLogin || process.env.WICKLINE_EXTERNAL_AUTH === 'cloudflare-access';
       if (req.url === '/api/ready') {
-        if (!ownerLogin) return sendPrivate(res, 404, { error: 'Not found' });
+        if (!authorizedDeployment) return sendPrivate(res, 404, { error: 'Not found' });
         if (req.method !== 'GET') return sendPrivate(res, 405, { error: 'Expected GET' });
         if (!trustedRequest(req)) return sendPrivate(res, 403, { error: 'Forbidden' });
         const state = readiness({ profile, preferences, worker: alertWorker });
@@ -1497,7 +1498,7 @@ export async function startServer({ port = PORT, host = HOST, dataDir = null } =
         }).catch(error => sendPrivate(res, error.status || 500, { error: 'Retry failed' }));
       }
       if (preferences && profile && req.url === '/api/profile/import/preview') {
-        if (!ownerLogin || process.env.WICKLINE_REQUIRE_LOGIN !== '1') return sendPrivate(res, 403, { error: 'Import requires owner login' });
+        if (!authorizedDeployment) return sendPrivate(res, 403, { error: 'Import requires a protected deployment' });
         if (req.method !== 'POST') return sendPrivate(res, 405, { error: 'Expected POST' });
         if (!trustedRequest(req)) return sendPrivate(res, 403, { error: 'Forbidden' });
         return readJson(req, 16 * 1024 * 1024).then(({ portable, mode }) =>
@@ -1505,7 +1506,7 @@ export async function startServer({ port = PORT, host = HOST, dataDir = null } =
           .catch(error => sendPrivate(res, error.status || 500, { error: error.status ? error.message : 'Import preview failed' }));
       }
       if (preferences && profile && req.url === '/api/profile/import/apply') {
-        if (!ownerLogin || process.env.WICKLINE_REQUIRE_LOGIN !== '1') return sendPrivate(res, 403, { error: 'Import requires owner login' });
+        if (!authorizedDeployment) return sendPrivate(res, 403, { error: 'Import requires a protected deployment' });
         if (req.method !== 'POST') return sendPrivate(res, 405, { error: 'Expected POST' });
         if (!trustedRequest(req)) return sendPrivate(res, 403, { error: 'Forbidden' });
         return readJson(req, 1024).then(async ({ token, confirmation }) => {
@@ -1514,7 +1515,7 @@ export async function startServer({ port = PORT, host = HOST, dataDir = null } =
             return sendPrivate(res, 400, { error: 'Type REPLACE to confirm' });
           }
           const dataDir = process.env.WICKLINE_DATA_DIR;
-          if (!dataDir || !process.env.WICKLINE_PROFILE_DB || process.env.WICKLINE_REQUIRE_LOGIN !== '1') {
+          if (!dataDir || !process.env.WICKLINE_PROFILE_DB || !authorizedDeployment) {
             return sendPrivate(res, 403, { error: 'Import requires the owner deployment' });
           }
           const current = exportProfile(profile, preferences);
@@ -1535,7 +1536,7 @@ export async function startServer({ port = PORT, host = HOST, dataDir = null } =
         }).catch(error => sendPrivate(res, error.status || 500, { error: error.status ? error.message : 'Import could not start' }));
       }
       if (preferences && profile && req.url === '/api/profile/import/result') {
-        if (!ownerLogin || process.env.WICKLINE_REQUIRE_LOGIN !== '1') return sendPrivate(res, 403, { error: 'Import requires owner login' });
+        if (!authorizedDeployment) return sendPrivate(res, 403, { error: 'Import requires a protected deployment' });
         if (req.method !== 'GET') return sendPrivate(res, 405, { error: 'Expected GET' });
         if (!trustedRequest(req)) return sendPrivate(res, 403, { error: 'Forbidden' });
         return importResult(process.env.WICKLINE_DATA_DIR).then(result => sendPrivate(res, 200, result || { pending: true }));
