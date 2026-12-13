@@ -22,7 +22,7 @@ import { FavoriteToolsState, FavoriteToolsBar } from './favorite-tools.js';
 import { MiddleMouseEraser } from './middle-mouse-eraser.js';
 import { SymbolSearch } from './search.js';
 import { QuoteList } from './quote-list.js';
-import { cleanList, isSection, sectionName, symbolsOf, addSection, renameSection, removeSection, moveEntry } from './watchlist.js';
+import { cleanList, cleanWatchlists, uniqueListName, isSection, sectionName, symbolsOf, addSection, renameSection, removeSection, moveEntry } from './watchlist.js';
 import { MarketBrowser } from './market-browser.js';
 import { MARKET_GROUPS } from './markets.js';
 import { AlertManager, CONDITIONS, alertText, chime } from './alerts.js';
@@ -482,7 +482,7 @@ const topbar = $('.topbar');
 const HEADER_STEPS = ['hdr-1', 'hdr-2', 'hdr-3', 'hdr-4', 'hdr-5', 'hdr-6'];
 // If icons alone still don't fit, these move into the "⋯" menu, right-most first. The symbol,
 // timeframes and chart type always stay on the bar.
-const OVERFLOW = ['wl-btn', 'shot-btn', 'pop-btn', 'theme-btn', 'appearance-btn', 'settings-btn', 'log-btn', 'ext-btn',
+const OVERFLOW = ['shot-btn', 'pop-btn', 'theme-btn', 'appearance-btn', 'settings-btn', 'log-btn', 'ext-btn',
   'redo-btn', 'undo-btn',
   'layout-btn', 'alert-btn', 'tr-btn', 'rp-btn', 'st-btn', 'op-btn', 'nw-btn', 'hm-btn', 'sc-btn', 'ed-btn', 'ind-btn', 'compare-btn'];
 const moreBtn = $('#more-btn');
@@ -1414,12 +1414,18 @@ scriptStore.onChange(() => { if (!indModal.hidden) renderIndicatorList(); });
 // Side panel: watchlist, markets, alerts
 // ---------------------------------------------------------------------------
 
-// Symbols and section headings in order (public/js/watchlist.js); collapsed sections by name.
-let watchSymbols = cleanList(store.get('watchlist', DEFAULT_WATCHLIST)) || [...DEFAULT_WATCHLIST];
+// Each named list retains the existing symbols and section headings structure.
+let watchlists = cleanWatchlists(store.get('watchlist', DEFAULT_WATCHLIST));
+let activeListId = store.get('watchlistActive', watchlists[0].id);
+if (!watchlists.some(list => list.id === activeListId)) activeListId = watchlists[0].id;
+let watchSymbols = watchlists.find(list => list.id === activeListId).entries;
 const collapsedSections = new Set(store.get('watchlistCollapsed', []));
 const saveCollapsed = () => store.set('watchlistCollapsed', [...collapsedSections]);
 const watchlistList = new QuoteList($('#wl-rows'), {
-  onSelect: (full) => activeView?.setSymbol(full),
+  onSelect: (full) => {
+    activeView?.setSymbol(full);
+    if (window.innerWidth <= 520) document.body.classList.remove('wl-open');
+  },
   onRemove: (full) => setWatchlist(watchSymbols.filter((s) => s !== full)),
   onMove: (from, to) => setWatchlist(moveEntry(watchSymbols, from, to)),
   sections: {
@@ -1442,18 +1448,56 @@ const watchlistList = new QuoteList($('#wl-rows'), {
   useCredits: true,
 });
 
-function setWatchlist(list, persist = true) {
-  watchSymbols = cleanList(list) || [];
+function setWatchlists(value, persist = true) {
+  watchlists = cleanWatchlists(value);
+  if (!watchlists.some(list => list.id === activeListId)) activeListId = watchlists[0].id;
+  watchSymbols = watchlists.find(list => list.id === activeListId).entries;
   if (persist) {
-    globalThis.wicklineSaveProfile?.('wickline.watchlist', JSON.stringify(watchSymbols));
-    store.set('watchlist', watchSymbols);
+    globalThis.wicklineSaveProfile?.('wickline.watchlist', JSON.stringify(watchlists));
+    store.set('watchlist', watchlists);
   }
+  store.set('watchlistActive', activeListId);
+  const selector = $('#wl-list');
+  selector.innerHTML = watchlists.map(list => `<option value="${esc(list.id)}">${esc(list.name)}</option>`).join('');
+  selector.value = activeListId;
+  $('#wl-list-delete').disabled = watchlists.length === 1;
   watchlistList.setItems(watchSymbols.map((e) => (isSection(e)
     ? { section: sectionName(e), collapsed: collapsedSections.has(sectionName(e)) }
     : { full: e })));
   watchlistList.setActive(activeView?.state.symbol);
   marketsList.refreshStars();
 }
+
+function setWatchlist(list) {
+  setWatchlists(watchlists.map(item => item.id === activeListId ? { ...item, entries: cleanList(list) || [] } : item));
+}
+
+$('#wl-list').addEventListener('change', (event) => {
+  activeListId = event.target.value;
+  setWatchlists(watchlists, false);
+});
+$('#wl-list-create').addEventListener('click', () => {
+  const name = window.prompt('New watchlist name', 'Watchlist');
+  if (name == null) return;
+  const list = { id: crypto.randomUUID(), name: uniqueListName(watchlists, name), entries: [] };
+  activeListId = list.id;
+  setWatchlists([...watchlists, list]);
+});
+$('#wl-list-rename').addEventListener('click', () => {
+  const current = watchlists.find(list => list.id === activeListId);
+  const name = window.prompt('Rename watchlist', current.name);
+  if (name == null || !name.trim()) return;
+  setWatchlists(watchlists.map(list => list.id === activeListId
+    ? { ...list, name: uniqueListName(watchlists, name, activeListId) } : list));
+});
+$('#wl-list-delete').addEventListener('click', async () => {
+  if (watchlists.length < 2) return;
+  const current = watchlists.find(list => list.id === activeListId);
+  if (!await askConfirm(`Delete watchlist “${current.name}” and its symbols?`, { ok: 'Delete' })) return;
+  const next = watchlists.filter(list => list.id !== activeListId);
+  activeListId = next[0].id;
+  setWatchlists(next);
+});
 
 // Markets: complete markets (every US stock and ETF, every crypto pair), curated lists, screeners.
 const marketsList = new MarketBrowser($('#mk-rows'), $('#mk-count'), {
@@ -1813,9 +1857,9 @@ window.addEventListener('hashchange', () => {
 const ws = loadWorkspace();
 renderToolbar();
 window.addEventListener('storage', event => {
-  if (event.key === 'wickline.watchlist' && event.newValue) setWatchlist(JSON.parse(event.newValue), false);
+  if (event.key === 'wickline.watchlist' && event.newValue) setWatchlists(JSON.parse(event.newValue), false);
 });
-setWatchlist(watchSymbols);
+setWatchlists(watchlists);
 renderAlerts();
 applyLayout(ws.layout);
 dataMode().then((mode) => {

@@ -54,6 +54,25 @@ try {
   apply(watch, concurrentWatch, [...concurrentWatch, 'YAHOO:NVDA']);
   assert(db.snapshot()[watch].includes('YAHOO:MSFT'));
   assert(db.snapshot()[watch].includes('YAHOO:NVDA'));
+  const legacy = db.snapshot()[watch];
+  const named = [{ id: 'default', name: 'Default', entries: legacy },
+    { id: 'crypto', name: 'Crypto', entries: ['BINANCE:BTCUSDT'] }];
+  apply(watch, legacy, named);
+  assert.deepEqual(db.snapshot()[watch], named);
+  const sameSnapshot = db.snapshot()[watch];
+  apply(watch, sameSnapshot, sameSnapshot.map(list => list.id === 'default'
+    ? { ...list, entries: [...list.entries, 'YAHOO:GOOG'] } : list));
+  apply(watch, sameSnapshot, sameSnapshot.map(list => list.id === 'crypto'
+    ? { ...list, entries: [...list.entries, 'BINANCE:ETHUSDT'] } : list));
+  assert(db.snapshot()[watch][0].entries.includes('YAHOO:GOOG'));
+  assert(db.snapshot()[watch][1].entries.includes('BINANCE:ETHUSDT'));
+  const sameList = db.snapshot()[watch];
+  apply(watch, sameList, sameList.map(list => list.id === 'crypto'
+    ? { ...list, entries: [...list.entries, 'BINANCE:SOLUSDT'] } : list));
+  apply(watch, sameList, sameList.map(list => list.id === 'crypto'
+    ? { ...list, entries: [...list.entries, 'BINANCE:ADAUSDT'] } : list));
+  assert(db.snapshot()[watch][1].entries.includes('BINANCE:SOLUSDT'));
+  assert(db.snapshot()[watch][1].entries.includes('BINANCE:ADAUSDT'));
   assert.throws(() => apply('wickline.apiKey', [], []));
   const oldInstance = db.snapshot('').version.split('/')[0];
   db.resetGeneration();
@@ -62,9 +81,9 @@ try {
   assert.throws(() => db.apply({ ...first, instance: oldInstance }), error => error.status === 409);
   const fresh = { ...stale, id: randomUUID(), instance: db.snapshot('').version.split('/')[0] };
   db.apply(fresh);
-  assert(db.snapshot()[watch].includes('YAHOO:STALE'));
+  assert(db.snapshot()[watch][0].entries.includes('YAHOO:STALE'));
   db.apply(fresh);
-  assert.equal(db.snapshot()[watch].filter(value => value === 'YAHOO:STALE').length, 1);
+  assert.equal(db.snapshot()[watch][0].entries.filter(value => value === 'YAHOO:STALE').length, 1);
   const replacedVersion = db.snapshot('').version;
   db.apply({ ...fresh, id: randomUUID(), after: ['YAHOO:NEW'] });
   assert.notEqual(db.snapshot('').version, replacedVersion);

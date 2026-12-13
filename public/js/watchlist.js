@@ -1,6 +1,6 @@
-// The watchlist's order and sections. It is saved as one array of strings: symbols ("YAHOO:AAPL")
-// and section headings ("§Crypto"); a section holds the symbols below it, up to the next heading.
-// Lists saved before sections existed are plain arrays of symbols, so they load unchanged.
+// Each watchlist keeps its order and sections as an array of strings: symbols ("YAHOO:AAPL")
+// and section headings ("§Crypto"). Older profiles stored just one such array;
+// asWatchlists wraps it as the default named list without changing its entries.
 // Pure functions, unit-tested in test/watchlist.test.mjs; quote-list.js draws the list.
 
 const MARK = '§';
@@ -11,6 +11,72 @@ export const sectionName = (entry) => entry.slice(MARK.length);
 export const sectionOf = (name) => MARK + name;
 /** The symbols alone, in order. */
 export const symbolsOf = (list) => list.filter((e) => !isSection(e));
+
+// The profile still has one watchlist key. Older values are a single array of entries;
+// newer values are named lists with stable IDs so edits from two devices can be merged.
+export const DEFAULT_WATCHLIST_ID = 'default';
+export const asWatchlists = (value) => Array.isArray(value) && value.length &&
+  value.every(item => item && typeof item === 'object' && !Array.isArray(item) && typeof item.id === 'string')
+  ? value : [{ id: DEFAULT_WATCHLIST_ID, name: 'Default', entries: Array.isArray(value) ? value : [] }];
+
+export function cleanWatchlists(value) {
+  const seen = new Set();
+  const out = [];
+  for (const item of asWatchlists(value)) {
+    if (!/^[\w-]{1,100}$/.test(item.id) || seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push({ id: item.id, name: String(item.name || 'Watchlist').trim().slice(0, MAX_NAME) || 'Watchlist',
+      entries: cleanList(item.entries) || [] });
+  }
+  return out.length ? out : [{ id: DEFAULT_WATCHLIST_ID, name: 'Default', entries: [] }];
+}
+
+export function uniqueListName(lists, name, except = null) {
+  const base = String(name ?? '').trim().slice(0, MAX_NAME) || 'Watchlist';
+  const taken = new Set(lists.filter(list => list.id !== except).map(list => list.name.toLowerCase()));
+  if (!taken.has(base.toLowerCase())) return base;
+  for (let i = 2; ; i++) {
+    const suffix = ` ${i}`;
+    const candidate = base.slice(0, MAX_NAME - suffix.length) + suffix;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
+// Apply an edit to one list while keeping additions made on another device.
+export function mergeWatchEntries(current, before, after) {
+  const old = new Set(before);
+  const wanted = new Set(after);
+  const items = new Set(current.filter(entry => !old.has(entry) || wanted.has(entry)));
+  for (const entry of after) items.add(entry);
+  const retained = before.filter(entry => wanted.has(entry));
+  return JSON.stringify(retained) === JSON.stringify(after)
+    ? [...items] : [...after.filter(entry => items.has(entry)), ...[...items].filter(entry => !wanted.has(entry))];
+}
+
+export function mergeWatchlists(currentValue, beforeValue, afterValue, importing = false) {
+  const current = asWatchlists(currentValue), before = asWatchlists(beforeValue), after = asWatchlists(afterValue);
+  const old = new Map(before.map(item => [item.id, item]));
+  const wanted = new Set(after.map(item => item.id));
+  const items = new Map(current.filter(item => !old.has(item.id) || wanted.has(item.id)).map(item => [item.id, item]));
+  for (const item of after) {
+    const existing = items.get(item.id);
+    if (importing && existing) {
+      items.set(item.id, { ...existing, entries: mergeWatchEntries(existing.entries, existing.entries,
+        [...existing.entries, ...item.entries.filter(entry => !existing.entries.includes(entry))]) });
+      continue;
+    }
+    if (old.has(item.id) && !existing) continue;
+    items.set(item.id, existing && old.has(item.id)
+      ? { id: item.id, name: old.get(item.id).name === item.name ? existing.name : item.name,
+        entries: mergeWatchEntries(existing.entries, old.get(item.id).entries, item.entries) }
+      : item);
+  }
+  const retained = before.filter(item => wanted.has(item.id)).map(item => item.id);
+  return JSON.stringify(retained) === JSON.stringify(after.map(item => item.id)) || importing
+    ? [...items.values()]
+    : [...after.filter(item => items.has(item.id)).map(item => items.get(item.id)),
+      ...[...items.values()].filter(item => !wanted.has(item.id))];
+}
 
 /** A saved list made safe: strings only, no repeats, no blank section names. Not an array: null. */
 export function cleanList(list) {
