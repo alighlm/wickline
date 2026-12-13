@@ -1,0 +1,6 @@
+.env
+image.env
+previous-image.env
+image.env.failed
+backups/
+secrets/

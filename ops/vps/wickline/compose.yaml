@@ -1,0 +1,51 @@
+name: wickline-vps
+
+services:
+  wickline:
+    build:
+      context: ../../..
+    image: ${WICKLINE_IMAGE:-wickline:local}
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 1m
+    mem_limit: 640m
+    environment:
+      HOST: 0.0.0.0
+      PORT: "5173"
+      WICKLINE_PRIVATE_DEPLOYMENT: "1"
+      WICKLINE_REQUIRE_LOGIN: "1"
+      WICKLINE_PASSWORD_HASH: ${WICKLINE_PASSWORD_HASH:?Set a bcrypt hash in .env}
+      WICKLINE_ALLOWED_HOSTS: wickline.aligh.dev
+      WICKLINE_DATA_DIR: /data
+      WICKLINE_PROFILE_DB: /data/profile.sqlite
+      WICKLINE_BACKUP_KEEP: "7"
+      WICKLINE_ALERT_CONCURRENCY: "3"
+      WICKLINE_ALERT_POLL_MS: "60000"
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      TELEGRAM_BOT_TOKEN_FILE: /run/wickline-secrets/telegram-token
+    volumes:
+      - wickline-data:/data
+      - ./backups:/backups
+      - ./secrets/telegram-token:/run/wickline-secrets/telegram-token:ro
+    networks:
+      - wickline-edge
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "require('http').get({hostname:'127.0.0.1',port:5173,path:'/api/health',headers:{Host:'wickline.aligh.dev'}},r=>process.exit(r.statusCode===401?0:1)).on('error',()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+networks:
+  wickline-edge:
+    external: true
+    name: wickline_edge
+
+volumes:
+  wickline-data:

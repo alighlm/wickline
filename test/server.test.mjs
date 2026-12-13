@@ -1,5 +1,10 @@
 // Tests for server.mjs that need no internet: health check, static files, safety checks.
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { startServer, PAGE_CSP } from '../server.mjs';
 
 let failed = 0;
@@ -129,6 +134,31 @@ await test('community library: index, scripts as plain text, nothing else', asyn
   assert.equal(s.headers.get('x-content-type-options'), 'nosniff');
   for (const p of ['/api/community/README.md', '/api/community/..%2f..%2fpackage.json', '/api/community/scripts/nope.js']) {
     assert.equal((await get(p)).status, 404, p);
+  }
+});
+
+await test('shutdown drains an accepted preference write before SQLite closes', async () => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'wickline-stop-'));
+  const app = await startServer({ port: 0, host: '127.0.0.1', dataDir });
+  try {
+    const received = once(app.server, 'request');
+    const req = http.request({ host: '127.0.0.1', port: app.port, path: '/api/preferences', method: 'POST',
+      headers: { 'X-Wickline': '1', 'Content-Type': 'application/json' } });
+    const response = once(req, 'response');
+    req.flushHeaders();
+    await received;
+    const stopped = app.stop();
+    req.end(JSON.stringify({ id: 'drain-test', entries: [['theme', 'light']] }));
+    const [res] = await response;
+    res.resume();
+    assert.equal(res.statusCode, 204);
+    await stopped;
+    const { openPreferences } = await import('../lib/shared-preferences.mjs');
+    const db = openPreferences(path.join(dataDir, 'preferences.sqlite'));
+    try { assert.deepEqual(db.snapshot().entries, [['theme', 'light']]); } finally { db.close(); }
+  } finally {
+    if (app.server.listening) await app.stop();
+    await rm(dataDir, { recursive: true, force: true });
   }
 });
 

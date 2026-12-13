@@ -75,6 +75,14 @@ try {
   profile.alerts.observe(ca.symbol, { price: 80, time: now - 1 }, now);
   profile.alerts.observe(ca.symbol, { price: 101, time: now + 1 }, now);
   assert.equal(profile.alerts.due(now).length, 0);
+  const editable = profile.alerts.rules().find(a => a.id === us.id);
+  edit([editable], [{ ...editable, symbol: 'YAHOO:MSFT', condition: 'up', price: 150, message: 'New level' }]);
+  const changed = profile.alerts.rules().find(a => a.id === us.id);
+  assert.equal(changed.symbol, 'YAHOO:MSFT');
+  assert.equal(changed.condition, 'up');
+  assert.equal(changed.price, 150);
+  assert.equal(changed.message, 'New level');
+  assert.equal(changed.active, false); // Editing a triggered rule does not silently rearm it.
   console.log('Passed stock and crypto crossings, migration, deduplication, restart, delivery retry and rearm.');
 } finally {
   profile.close();

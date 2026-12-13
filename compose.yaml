@@ -2,28 +2,41 @@ name: wickline
 services:
   wickline:
     build: .
+    image: wickline:${WICKLINE_IMAGE_TAG:-local}
+    mem_limit: ${WICKLINE_MEMORY_LIMIT:-1536m}
+    cpus: ${WICKLINE_CPUS:-2.0}
+    stop_grace_period: 1m
     restart: unless-stopped
     environment:
       WICKLINE_PASSWORD_HASH: "${WICKLINE_PASSWORD_HASH:?Set a Caddy bcrypt password hash in .env}"
       WICKLINE_REQUIRE_LOGIN: "1"
+      WICKLINE_PRIVATE_DEPLOYMENT: "1"
+      WICKLINE_ALLOWED_HOSTS: "wickline.localhost,alis-macbook-air.local,localhost,${WICKLINE_LAN_IP:-10.0.0.161}"
       HOST: 0.0.0.0
       PORT: "5173"
       WICKLINE_DATA_DIR: /data
       WICKLINE_PROFILE_DB: /data/profile.sqlite
+      WICKLINE_BACKUP_KEEP: "${WICKLINE_BACKUP_KEEP:-7}"
+      WICKLINE_ALERT_CONCURRENCY: "${WICKLINE_ALERT_CONCURRENCY:-3}"
+      WICKLINE_ALERT_POLL_MS: "${WICKLINE_ALERT_POLL_MS:-60000}"
       TELEGRAM_CHAT_ID: "${TELEGRAM_CHAT_ID:-}"
       TELEGRAM_BOT_TOKEN_FILE: /run/wickline-secrets/telegram-token
     volumes:
       - ./secrets:/run/wickline-secrets:ro
       - wickline-data:/data
+      - ${WICKLINE_BACKUP_PATH:-./backups}:/backups
   gateway:
     image: caddy:2-alpine
+    mem_limit: 256m
+    cpus: 1.0
     restart: unless-stopped
     depends_on:
-      - wickline
+      wickline:
+        condition: service_healthy
     ports:
       - "443:443"
     environment:
-      WICKLINE_LAN_IP: "${WICKLINE_LAN_IP:?Set the Mac LAN IPv4 address in .env}"
+      WICKLINE_LAN_IP: "${WICKLINE_LAN_IP:-10.0.0.161}"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

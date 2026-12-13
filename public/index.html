@@ -403,6 +403,28 @@
       <div class="modal-head"><span data-i18n="app.set.title">Data sources</span><button class="close" aria-label="Close" data-i18n-aria-label="common.close">×</button></div>
       <form id="settings-form" class="form">
         <!-- owner-account -->
+        <div id="profile-export-row" hidden>
+          <button id="profile-export" type="button">Export personal data</button>
+          <p id="profile-export-status" role="status"></p>
+          <label>Import personal data <input id="profile-import-file" type="file" accept="application/json,.json"></label>
+          <select id="profile-import-mode" aria-label="Import mode">
+            <option value="merge">Merge</option>
+            <option value="replace">Replace existing data</option>
+          </select>
+          <button id="profile-import-preview" type="button">Preview import</button>
+          <p id="profile-import-status" role="status"></p>
+          <div id="profile-import-confirm" hidden>
+            <label>Type REPLACE to confirm removal of existing profile data
+              <input id="profile-import-confirm-text" autocomplete="off">
+            </label>
+          </div>
+          <button id="profile-import-apply" type="button" hidden>Apply import</button>
+        </div>
+        <div id="alert-worker-row" hidden>
+          <button id="alert-worker-refresh" type="button">Check alert monitoring</button>
+          <p id="alert-worker-status" role="status"></p>
+          <div id="alert-worker-failures"></div>
+        </div>
         <label><span data-i18n="app.set.language">Language</span><select id="set-lang" class="field"></select></label>
         <div id="set-mode" class="set-mode"></div>
         <label id="set-updates-row" class="set-check" hidden><input type="checkbox" id="set-updates"><span data-i18n="app.set.updates">Tell me when a new version of Wickline is out (asks GitHub Releases now and then; nothing about you is sent)</span></label>
