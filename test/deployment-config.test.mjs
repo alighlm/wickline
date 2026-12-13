@@ -7,10 +7,14 @@ const config = {
   WICKLINE_PROFILE_DB: '/data/profile.sqlite', WICKLINE_ALLOWED_HOSTS: 'localhost',
 };
 assert.doesNotThrow(() => validateDeploymentConfig(config));
+assert.doesNotThrow(() => validateDeploymentConfig({ ...config, WICKLINE_REQUIRE_LOGIN: '0',
+  WICKLINE_EXTERNAL_AUTH: 'cloudflare-access', WICKLINE_PASSWORD_HASH: '' }));
 assert.doesNotThrow(() => validateDeploymentConfig({})); // standalone and desktop modes
 assert.throws(() => validateDeploymentConfig({ WICKLINE_PRIVATE_DEPLOYMENT: 'true' }));
 for (const invalid of [
   { WICKLINE_REQUIRE_LOGIN: '0' }, { WICKLINE_PASSWORD_HASH: '' },
+  { WICKLINE_EXTERNAL_AUTH: 'cloudflare-access' },
+  { WICKLINE_EXTERNAL_AUTH: 'unknown' },
   { WICKLINE_PROFILE_DB: '/elsewhere/profile.sqlite' },
   { WICKLINE_ALLOWED_HOSTS: ', ,' },
   { WICKLINE_ALERT_CONCURRENCY: '0' }, { WICKLINE_ALERT_POLL_MS: 'NaN' },

@@ -15,7 +15,7 @@ Cloudflare (per-hostname Access policy)
 
 `/home/ali/services/gateway` holds the shared Traefik and cloudflared project. `/home/ali/services/wickline` holds the application source and its independent Compose project in `ops/vps/wickline`. The Traefik file provider uses explicit hostname rules and does not mount the Docker socket. cloudflared joins only `gateway_ingress`; Wickline joins only `wickline_edge`. Both images have no published ports. The tunnel must have only explicit hostname routes and a 404 fallback.
 
-Cloudflare Access is **per hostname**. `wickline.aligh.dev` has an Access application restricted to `gholamiali@gmail.com`, followed by Wickline's owner login. A fully public site gets its own tunnel hostname and Traefik route without an Access application. A future SaaS app can likewise omit Access and enforce its own authentication. Never add a domain-wide Access policy or wildcard tunnel route.
+Cloudflare Access is **per hostname**. `wickline.aligh.dev` has an Access application restricted to `gholamiali@gmail.com`. Wickline's own login is disabled only in this VPS Compose project. All pages, APIs, and streams therefore depend on the Access policy and the private tunnel route; do not expose the Wickline container through a host port or another tunnel route. A fully public site gets its own tunnel hostname and Traefik route without an Access application. A future SaaS app can likewise omit Access and enforce its own authentication. Never add a domain-wide Access policy or wildcard tunnel route.
 
 ## Host setup and checks
 
@@ -30,7 +30,7 @@ df -h /
 free -h
 ```
 
-The initial Wickline image is `wickline:local`, built from the current working tree. Keep `.env` (mode 600), `image.env`, `previous-image.env`, `secrets/`, and `backups/` out of Git. The owner password is stored only as a bcrypt hash in `ops/vps/wickline/.env`. `secrets/telegram-token` is a blank protected file until notifications are configured. `gateway/secrets/cloudflare-tunnel-token` belongs to the VPS only and is readable by cloudflared's UID/GID 65532; never paste it into a command line or Git.
+Keep `.env` (mode 600), `image.env`, `previous-image.env`, `secrets/`, and `backups/` out of Git. The old owner password hash can be removed from the VPS `.env` after deployment; `WICKLINE_EXTERNAL_AUTH=cloudflare-access` is set in Compose and does not verify Access tokens inside Wickline. `secrets/telegram-token` is a blank protected file until notifications are configured. `gateway/secrets/cloudflare-tunnel-token` belongs to the VPS only and is readable by cloudflared's UID/GID 65532; never paste it into a command line or Git.
 
 ## Deploy, back up, and roll back
 
@@ -56,7 +56,7 @@ docker compose --env-file .env --env-file image.env run --rm --no-deps \
   node scripts/recovery.mjs restore "/backups/<set>" /restore/restored
 ```
 
-For a real restore, stop Wickline first, keep the original volume, restore into a new private host directory, and mount that directory at `/data` with a Compose override. Start Wickline, sign in again, and verify watchlists, drawings, settings, and alerts. The recovery CLI revokes old sessions. See `docs/recovery.md` for schema and import caveats.
+For a real restore, stop Wickline first, keep the original volume, restore into a new private host directory, and mount that directory at `/data` with a Compose override. Start Wickline, authenticate through Cloudflare Access, and verify watchlists, drawings, settings, and alerts. The recovery CLI revokes old Wickline sessions, if any. See `docs/recovery.md` for schema and import caveats.
 
 ## GitHub pipeline
 
