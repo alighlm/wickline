@@ -200,7 +200,7 @@ function createView(state) {
     onActivate: (x) => setActive(x),
     onChange: (x) => {
       saveWorkspace();
-      if (x === activeView) { syncHeader(); syncTitle(); watchlistList.setActive(x.state.symbol); syncWatchlistNavigation(); tester.render(); newsPanel.syncSymbol(); optionsPanel.syncSymbol(); }
+      if (x === activeView) { syncHeader(); syncTitle(); watchlistList.setActive(x.state.symbol); tester.render(); newsPanel.syncSymbol(); optionsPanel.syncSymbol(); }
       trading.onViewChange(x);
     },
     onStrategy: (x, entry) => tester.onResult(x, entry),
@@ -366,7 +366,6 @@ function setActive(v, force = false) {
   syncStatus();
   syncTitle();
   watchlistList.setActive(v.state.symbol);
-  syncWatchlistNavigation();
   marketsList.setActive(v.state.symbol);
   setToolUI(v.drawings.tool);
   tester.setView(v);
@@ -1467,29 +1466,12 @@ function setWatchlists(value, persist = true) {
     : { full: e })));
   watchlistList.setActive(activeView?.state.symbol);
   marketsList.refreshStars();
-  syncWatchlistNavigation();
 }
 
 function setWatchlist(list) {
   setWatchlists(watchlists.map(item => item.id === activeListId ? { ...item, entries: cleanList(list) || [] } : item));
 }
 
-function syncWatchlistNavigation() {
-  const symbols = symbolsOf(watchSymbols);
-  const index = symbols.indexOf(activeView?.state.symbol);
-  $('#wl-position').textContent = `${watchlists.find(list => list.id === activeListId).name} · ${index < 0 ? '–' : index + 1}/${symbols.length}`;
-  $('#wl-prev').disabled = $('#wl-next').disabled = !symbols.length;
-}
-
-function navigateWatchlist(step) {
-  const symbols = symbolsOf(watchSymbols);
-  if (!symbols.length) return;
-  const index = symbols.indexOf(activeView?.state.symbol);
-  activeView?.setSymbol(symbols[index < 0 ? (step > 0 ? 0 : symbols.length - 1) : (index + step + symbols.length) % symbols.length]);
-  syncWatchlistNavigation();
-}
-$('#wl-prev').addEventListener('click', () => navigateWatchlist(-1));
-$('#wl-next').addEventListener('click', () => navigateWatchlist(1));
 $('#wl-list').addEventListener('change', (event) => {
   activeListId = event.target.value;
   setWatchlists(watchlists, false);

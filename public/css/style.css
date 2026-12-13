@@ -940,7 +940,6 @@ body.popout .hide-popout { display: none; }
 .topbar.hdr-7 #chart-type { max-width: 84px; }
 
 /* ---------------- Narrow screens ---------------- */
-.mobile-symbol-nav { display: none; }
 @media (max-width: 900px) {
   body, body.wl-closed { grid-template-columns: 44px minmax(0, 1fr); grid-template-areas: "top top" "tools chart" "status status"; }
   .watchlist { display: none; }
@@ -979,15 +978,6 @@ body.popout .hide-popout { display: none; }
   .wl-del, .wl-sec-del { opacity: 1; }
   .wl-row .wl-del { width: 44px; height: 44px; }
   .wl-row, .wl-cols { grid-template-columns: minmax(0, 1fr) 82px 58px 44px; padding-left: 10px; gap: 2px; }
-  .workspace { position: relative; }
-  .mobile-symbol-nav { position: absolute; z-index: 5; left: 8px; right: 8px; bottom: 8px; display: flex;
-    align-items: center; gap: 6px; padding: 4px; border: 1px solid var(--border); border-radius: 10px;
-    background: var(--panel); box-shadow: var(--shadow); }
-  .mobile-symbol-nav button { width: 44px; height: 44px; flex: none; border-radius: 7px; font-size: 26px; }
-  .mobile-symbol-nav button:disabled { opacity: .35; }
-  .mobile-symbol-nav button:not(:disabled):active { background: var(--panel-2); }
-  .mobile-symbol-nav span { flex: 1; min-width: 0; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  body > aside[role="status"] { bottom: 5rem !important; }
 }
 
 /* Theme and colors dialog */
