@@ -14,7 +14,8 @@ import { applyEntryVisibility, isHidden, setHiddenFlag, syncMarkers } from './en
 import { closeFibPanel, fibPanelId, openFibPanel } from './fib-panel.js';
 import { closePointEditor, editablePoints, openPointEditor, pointEditorId, refreshPointEditor } from './point-editor.js';
 import { STROKE_STYLES, STROKE_TOOLS, STROKE_WIDTH, clampWidth, strokeOf } from './stroke.js';
-import { BandFill, Countdown, TradeLines } from './primitives.js';
+import { BandFill, Countdown, TradeLines, NoteMarkers } from './primitives.js';
+import { allNotes, markerVisibility } from './notes.js';
 import { engine, scriptStore } from './scripts.js';
 import { canRunCommunity } from './community.js';
 import { LIMITS, coerceParams, normalizeColorInput, safeColor, validInputKey } from './script-sanitize.js';
@@ -637,6 +638,8 @@ export class ChartView {
       if (!start || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) return; // a drag
       if (this.dragged) { this.dragged = false; return; }
       if (this.replayPick) { this.pickReplayAt(this.paneCoords(e)); return; }
+      const notePoint = this.paneCoords(e);
+      if (notePoint && this.noteMarkers?.select(notePoint.x, notePoint.y)) { e.preventDefault(); return; }
       const alert = this.alertLineHit(e);
       if (alert) { e.preventDefault(); this.hooks.onEditAlertLine(this, alert.id); return; }
       this.drawings.handleClick({ point: this.paneCoords(e), shift: e.shiftKey });
@@ -665,6 +668,7 @@ export class ChartView {
       this.loadOlderAhead(range);
       this.syncAlpacaHint(range);
     });
+    this.chartEl.addEventListener('contextmenu', e => { e.preventDefault(); this.hooks.onChartContext?.(this, e.clientX, e.clientY); });
 
     const rpBar = this.q('.replay-bar');
     const banner = this.q('.rp-banner');
@@ -899,6 +903,9 @@ export class ChartView {
     }
     this.main.attachPrimitive(this.drawings);
     this.main.attachPrimitive(this.countdown);
+    this.noteMarkers?.detached?.();
+    this.noteMarkers = new NoteMarkers(() => markerVisibility() ? allNotes().filter(n => n.symbol === this.state.symbol) : [], notes => this.hooks.onOpenNote?.(this, notes));
+    this.main.attachPrimitive(this.noteMarkers);
     c.panes()[0]?.setPreserveEmptyPane(true);
     this.applyScaleMode();
     this.applyAlertLines();
@@ -1292,6 +1299,19 @@ export class ChartView {
     return true;
   }
 
+  async focusNoteTime(time) {
+    let i = this.indexAtOrBefore(time);
+    while ((i < 0 || this.bars[i]?.time < time - this.tf.sec) && this.feed?.canLoadMore) {
+      if (!(await this.loadOlder({ from: time })) ) break;
+      i = this.indexAtOrBefore(time);
+    }
+    if (i < 0) return false;
+    const range = this.chart.timeScale().getVisibleLogicalRange();
+    const width = Math.max(40, range ? range.to - range.from : 120);
+    this.chart.timeScale().setVisibleLogicalRange({ from: i - width * .8, to: i + width * .2 });
+    return true;
+  }
+
   /**
    * Backtests one of this chart's strategies over other bars (a date range): its code, inputs and
    * properties as on the chart, in a worker of its own (the chart's keeps running), without plots.
@@ -1325,6 +1345,7 @@ export class ChartView {
       if (this.main) {
         this.main.detachPrimitive(this.drawings);
         this.main.detachPrimitive(this.countdown);
+        this.main.detachPrimitive(this.noteMarkers);
         this.alertLines = []; this.extLine = null;
         try { this.chart.removeSeries(this.main); } catch { /* gone */ }
         this.main = null;

@@ -673,6 +673,29 @@ body.popout .hide-popout { display: none; }
 }
 .modal-head .close { font-size: 22px; line-height: 1; width: 30px; height: 30px; border-radius: var(--radius); color: var(--muted); }
 .modal-head .close:hover { background: var(--panel-2); color: var(--text-strong); }
+.notes-card { width: min(520px, 100%); }
+.notes-controls, .notes-buttons { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 14px 10px; }
+.notes-controls select { min-width: 0; max-width: 55%; color: var(--text); background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px; }
+.notes-controls label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.notes-list { overflow: auto; max-height: 48vh; padding: 0 10px 10px; }
+.note-row { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--border); }
+.note-open { flex: 1; min-width: 0; display: grid; grid-template-columns: 1fr auto; text-align: left; gap: 3px 8px; padding: 10px; color: var(--text); }
+.note-open time { color: var(--muted); font-size: 11px; }
+.note-open span { grid-column: 1 / -1; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 3.5em; overflow: hidden; }
+.note-action { padding: 8px; color: var(--muted); font-size: 12px; }
+.notes-empty { padding: 20px; text-align: center; color: var(--muted); }
+#notes-add { margin: 0 14px 14px; }
+#notes-editor { padding: 0 14px 14px; }
+#notes-editor textarea { width: 100%; box-sizing: border-box; resize: vertical; border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; color: var(--text); background: var(--bg); font: 15px var(--font); }
+.note-time-label { display: block; margin: 0 0 5px; color: var(--muted); font-size: 12px; }
+#note-time { width: 100%; box-sizing: border-box; margin-bottom: 10px; border: 1px solid var(--border); border-radius: var(--radius); padding: 9px; color: var(--text); background: var(--bg); font: 14px var(--font); }
+.notes-buttons { justify-content: flex-end; padding: 10px 0 0; }
+@media (max-width: 600px) {
+  .notes-modal { align-items: flex-end; padding: 0; background: rgba(0,0,0,.38); }
+  .notes-card { width: 100%; max-height: min(72vh, 620px); border-radius: 14px 14px 0 0; padding-bottom: env(safe-area-inset-bottom); }
+  .notes-list { max-height: 42vh; }
+  .note-action, .notes-controls select { min-height: 40px; }
+}
 .search-box {
   display: flex; align-items: center; gap: 10px;
   margin: 0 14px 8px; padding: 0 12px; height: 42px;

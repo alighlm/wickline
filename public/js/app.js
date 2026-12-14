@@ -3,6 +3,7 @@
 // and keyboard shortcuts. Each chart is a ChartView.
 
 import { preferenceSync, preferenceRequest } from './preference-sync.js';
+import { sortedNotes, saveNote, deleteNote, markerVisibility, setMarkerVisibility, renderNotesList } from './notes.js';
 import { parseSymbol, displayTicker, SOURCES, loadUniverse, extendedHours } from './datafeed.js';
 import { tfById, tfIdOf } from './timeframes.js';
 import { TimeframeBar, IntervalBox } from './timeframe-ui.js';
@@ -198,6 +199,8 @@ new MiddleMouseEraser(chartsEl, (event) => {
 function createView(state) {
   const v = new ChartView(chartsEl, state, {
     onActivate: (x) => setActive(x),
+    onChartContext: (x) => { setActive(x); showNoteEditor(); },
+    onOpenNote: (x, group) => openNote(group[0]),
     onChange: (x) => {
       saveWorkspace();
       if (x === activeView) { syncHeader(); syncTitle(); watchlistList.setActive(x.state.symbol); tester.render(); newsPanel.syncSymbol(); optionsPanel.syncSymbol(); }
@@ -487,6 +490,42 @@ const OVERFLOW = ['shot-btn', 'pop-btn', 'theme-btn', 'appearance-btn', 'setting
   'layout-btn', 'alert-btn', 'tr-btn', 'rp-btn', 'st-btn', 'op-btn', 'nw-btn', 'hm-btn', 'sc-btn', 'ed-btn', 'ind-btn', 'compare-btn'];
 const moreBtn = $('#more-btn');
 const moreMenu = $('#more-menu');
+const notesModal = $('#notes-modal');
+let notesAllSymbols = false, editingNote = null, pendingNoteTime = null;
+const noteSheetTouch = { y: null };
+notesModal.addEventListener('touchstart', e => { noteSheetTouch.y = e.touches[0]?.clientY ?? null; }, { passive: true });
+notesModal.addEventListener('touchend', e => { const y=e.changedTouches[0]?.clientY; if(noteSheetTouch.y!=null&&y!=null&&y-noteSheetTouch.y>90) closeNotes(); noteSheetTouch.y=null; }, { passive: true });
+function renderNotes() {
+  const symbol = activeView?.state.symbol || '';
+  $('#notes-filter').value = notesAllSymbols ? '*' : symbol;
+  $('#notes-markers-visible').checked = markerVisibility();
+  $('#notes-content').replaceChildren(renderNotesList(sortedNotes(symbol, notesAllSymbols), openNote, editNote, removeNote));
+  for (const v of views) v.noteMarkers?.refresh();
+}
+function openNotes() { editingNote=null; $('#notes-editor').hidden=true; $('#notes-list-wrap').hidden=false; renderNotes(); notesModal.hidden=false; }
+function closeNotes() { notesModal.hidden=true; editingNote=null; pendingNoteTime=null; }
+function showNoteEditor(note=null,time=null) {
+  editingNote=note; pendingNoteTime=time;
+  const stamp=note?.time??time??activeView?.lastBar?.time??Math.floor(Date.now()/1000), d=new Date(stamp*1000);
+  d.setMinutes(d.getMinutes()-d.getTimezoneOffset()); $('#note-time').value=d.toISOString().slice(0,16);
+  $('#note-text').value=note?.text||''; $('#notes-list-wrap').hidden=true; $('#notes-editor').hidden=false; notesModal.hidden=false; $('#note-text').focus();
+}
+function editNote(note) { showNoteEditor(note); }
+function removeNote(note) { deleteNote(note.id); renderNotes(); }
+async function openNote(note) {
+  closeNotes(); let v=views.find(x=>x.state.symbol===note.symbol)||activeView;
+  if(v!==activeView)setActive(v); if(v.state.symbol!==note.symbol)await v.setSymbol(note.symbol); await v.focusNoteTime(note.time);
+  $('#notes-list-wrap').hidden=true; $('#notes-editor').hidden=false; $('#note-text').value=note.text;
+  $('#notes-editor').querySelector('.notes-buttons').innerHTML='<button type="button" id="note-read-close" class="btn-primary">Close</button>';
+  $('#note-read-close').addEventListener('click',closeNotes); notesModal.hidden=false; editingNote=null;
+}
+$('#notes-close').addEventListener('click',closeNotes);
+notesModal.addEventListener('click',e=>{if(e.target===notesModal)closeNotes();});
+$('#notes-add').addEventListener('click',()=>showNoteEditor());
+$('#note-cancel').addEventListener('click',()=>{ $('#notes-editor').hidden=true; $('#notes-list-wrap').hidden=false; renderNotes(); });
+$('#notes-filter').addEventListener('change',e=>{notesAllSymbols=e.target.value==='*';renderNotes();});
+$('#notes-markers-visible').addEventListener('change',e=>{setMarkerVisibility(e.target.checked);for(const v of views)v.noteMarkers?.refresh();});
+$('#notes-editor').addEventListener('submit',e=>{e.preventDefault();const text=$('#note-text').value.trim();if(!text||!activeView)return;const time=Math.floor(new Date($('#note-time').value).getTime()/1000);if(!Number.isFinite(time))return;saveNote({...editingNote,symbol:editingNote?.symbol||activeView.state.symbol,time,text});closeNotes();for(const v of views)v.noteMarkers?.refresh();});
 const overflows = () => topbar.scrollWidth > topbar.clientWidth;
 const shown = (el) => el.offsetParent !== null;
 function fitHeader() {
@@ -535,6 +574,7 @@ function renderMoreMenu() {
       item.append(icon, label);
       return item;
     }));
+  for (const [action,label] of [['view-notes','View notes'],['add-note','Add note']]) { const item=document.createElement('button'); item.className='more-item'; item.dataset.notesAction=action; item.setAttribute('role','menuitem'); const icon=document.createElement('span'); icon.className='more-icon'; icon.textContent='N'; const text=document.createElement('span'); text.textContent=label; item.append(icon,text); moreMenu.append(item); }
 }
 moreBtn.addEventListener('click', () => {
   if (!moreMenu.hidden) { moreMenu.hidden = true; return; }
@@ -542,6 +582,8 @@ moreBtn.addEventListener('click', () => {
   openMenu(moreMenu, moreBtn);
 });
 moreMenu.addEventListener('click', (e) => {
+  const action=e.target.closest('[data-notes-action]')?.dataset.notesAction;
+  if(action){moreMenu.hidden=true;action==='view-notes'?openNotes():showNoteEditor();return;}
   const item = e.target.closest('[data-for]');
   if (!item) return;
   moreMenu.hidden = true;
