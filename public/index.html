@@ -317,6 +317,17 @@
     </div>
   </div>
 
+  <div id="notes-modal" class="modal notes-modal" hidden>
+    <div class="modal-card notes-card" role="dialog" aria-label="Notes">
+      <div class="modal-head"><span>Notes</span><button class="close" id="notes-close" aria-label="Close">×</button></div>
+      <div id="notes-list-wrap">
+        <div class="notes-controls"><select id="notes-filter" aria-label="Notes symbol filter"><option value="">Current symbol</option><option value="*">All symbols</option></select><label><input id="notes-markers-visible" type="checkbox"> Show chart markers</label></div>
+        <div id="notes-content"></div><button id="notes-add" class="btn-primary">Add note</button>
+      </div>
+      <form id="notes-editor" hidden><label class="note-time-label" for="note-time">Date and time</label><input id="note-time" type="datetime-local" required><textarea id="note-text" rows="6" maxlength="4000" aria-label="Note text"></textarea><div class="notes-buttons"><button type="button" id="note-cancel" class="btn-ghost">Cancel</button><button class="btn-primary">Save</button></div></form>
+    </div>
+  </div>
+
   <div id="ind-modal" class="modal" hidden>
     <div class="modal-card ind-card" role="dialog" aria-label="Indicators" data-i18n-aria-label="app.hdr.ind">
       <div class="modal-head"><span data-i18n="app.ind.title">Indicators &amp; scripts</span><button class="close" aria-label="Close" data-i18n-aria-label="common.close">×</button></div>

@@ -117,6 +117,43 @@ export class TradeLines {
   }
 }
 
+/** Small time-only note markers in a fixed band above the time axis. */
+export class NoteMarkers {
+  constructor(getNotes, onSelect) { this.getNotes = getNotes; this.onSelect = onSelect; this.chart = null; this.request = null; this.items = []; }
+  attached({ chart, requestUpdate }) { this.chart = chart; this.request = requestUpdate; }
+  detached() { this.chart = null; this.request = null; }
+  updateAllViews() {}
+  paneViews() { return [{ zOrder: () => 'top', renderer: () => ({ draw: target => this.draw(target) }) }]; }
+  hitTest(x, y) {
+    const item = this.items.find(m => Math.abs(x - m.x) <= 12 && Math.abs(y - m.y) <= 16);
+    return item ? { zOrder: 'top', externalId: item.notes[0].id, cursorStyle: 'pointer', itemType: 'note-marker' } : null;
+  }
+  select(x, y) { const item = this.items.find(m => Math.abs(x - m.x) <= 12 && Math.abs(y - m.y) <= 16); if (item) this.onSelect(item.notes); return !!item; }
+  draw(target) {
+    const chart = this.chart; if (!chart) return;
+    const notes = this.getNotes(); const ts = chart.timeScale(); this.items = [];
+    // Series primitives are clipped to the pane, so draw in the bottom strip of the
+    // price pane, directly above (and never inside) the separate time-axis canvas.
+    const height = chart.panes()[0]?.getHeight?.() || 0;
+    const groups = [];
+    for (const n of notes) {
+      const x = ts.timeToCoordinate(n.time); if (x == null) continue;
+      let g = groups.find(v => Math.abs(v.x - x) < 20);
+      if (!g) groups.push(g = { x, notes: [] });
+      g.notes.push(n);
+    }
+    this.items = groups.map(g => ({ ...g, y: Math.max(10, height - 10) }));
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '700 9px -apple-system, BlinkMacSystemFont, sans-serif';
+      for (const g of this.items) {
+        ctx.fillStyle = 'rgba(76,145,210,.24)'; ctx.beginPath(); ctx.arc(g.x, g.y, 6, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#69B4FF'; ctx.fillText(g.notes.length > 1 ? `N${g.notes.length}` : 'N', g.x, g.y);
+      }
+    });
+  }
+  refresh() { this.request?.(); }
+}
+
 function fmtRemaining(s) {
   s = Math.max(0, Math.floor(s));
   const d = Math.floor(s / DAY), h = Math.floor((s % DAY) / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
